@@ -19,8 +19,14 @@ export type Confidence = "high" | "medium" | "low";
 
 export type ProfileConfidence = {
   field: string;
+  /** null for a field the person removed ("not given"). */
   value: string | number | boolean | string[] | null;
   confidence: Confidence | null;
+  /** The person's own words this field came from, or null (a corrected
+   * field, or no span in their own text). */
+  evidence: string | null;
+  /** "corrected" when the person set or removed it. */
+  source: "extracted" | "corrected";
 };
 
 export type Status = "eligible" | "needs_checking" | "not_eligible";

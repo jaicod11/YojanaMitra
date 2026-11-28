@@ -43,6 +43,15 @@ Everything this module adds sits outside the frozen components
   evidence states (a monthly income not x12, "2 lakh" kept as 2, hectares
   kept as acres). Drop-only: it can move a status to needs_checking, never
   to eligible or not_eligible
+- corrections (app/corrections.py): the request's optional {field: value}
+  fixes, applied after the unit guard, on a copy, before retrieval and
+  matching. A set value enters at high confidence, with evidence that is
+  never more decisive than the same number typed in the description; null
+  removes a field. A changed or removed state or occupation adds a line to
+  the retrieval query. With no corrections, nothing here changes
+- profile_confidence carries, per field, the words it came from (evidence,
+  when they occur in what the person wrote) and whether the person corrected
+  it (source)
 
 CORS: the browser calls POST /match directly, so the frontend's origin must be
 listed in ALLOWED_ORIGINS (see .env.example).
@@ -61,17 +70,19 @@ from contextlib import asynccontextmanager
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from uvicorn.logging import DefaultFormatter
 
+from app import corrections as corrections_module
 from app import generate
 from app import matcher as matcher_module
 from app import unit_guard
+from app.understand import _norm as normalise_span
 from app.generate import explain
 from app.postprocess import collect, finalize, is_grounded
 from app.matcher import match, select_clarifying_field
@@ -228,6 +239,24 @@ def unknown_scheme_name(*texts):
 
 
 # ---------------------------------------------------------------------------
+# "From your words": the evidence shown next to each understood field
+# ---------------------------------------------------------------------------
+
+def shown_evidence(evidence, text):
+    """understand()'s evidence for one field, if every span occurs in what the
+    person wrote (compared as understand.validate compares: case and edge
+    punctuation ignored); several spans are joined with " … ". None when a
+    span comes from the English translation of non-English input instead, so
+    a translation is never presented as the person's own words."""
+    spans = evidence if isinstance(evidence, list) else [evidence]
+    spans = [s.strip() for s in spans if isinstance(s, str) and s.strip()]
+    written = normalise_span(text)
+    if not spans or not all(normalise_span(s) in written for s in spans):
+        return None
+    return " … ".join(spans)
+
+
+# ---------------------------------------------------------------------------
 # Request and response
 # ---------------------------------------------------------------------------
 
@@ -235,12 +264,29 @@ class MatchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=MAX_QUERY_CHARS)
     language: str = "en"
     clarification: str | None = Field(default=None, max_length=MAX_QUERY_CHARS)
+    # {field: value}, the person's fixes to what was understood; null removes
+    # a field. Only the fields in app/corrections.EDITABLE; anything else is
+    # a 422.
+    corrections: dict[str, Any] | None = None
+
+    @field_validator("corrections")
+    @classmethod
+    def _valid_corrections(cls, value):
+        return corrections_module.validate(value)
 
 
 class ProfileField(BaseModel):
     field: str
     value: Any
     confidence: str | None
+    # The words this field came from, when they occur in what the person
+    # wrote (several spans joined with " … "). Null for a corrected field,
+    # and for a span taken from the English translation of non-English input,
+    # so a translation is never shown as the person's own words.
+    evidence: str | None = None
+    # "corrected" when the person set or removed it (a removed field has a
+    # null value), "extracted" otherwise.
+    source: Literal["extracted", "corrected"] = "extracted"
 
 
 class Result(BaseModel):
@@ -325,9 +371,20 @@ def match_schemes(request: MatchRequest):
     if unit_guard.enabled():
         # Drop-only, on a copy; off unless UNIT_GUARD=1 (app/unit_guard.py).
         u, _drops = unit_guard.apply(u)
+    # The person's corrections, after the guard, so a correction can restore a
+    # field the guard dropped. On a copy; only when the request carries some
+    # (app/corrections.py).
+    corrected = {}
+    if request.corrections:
+        try:
+            u, corrected = corrections_module.apply(u, request.corrections)
+        except corrections_module.CorrectionConflict as e:
+            raise HTTPException(status_code=422, detail=str(e)) from None
     profile = u["profile"]
     facts = profile.get("other_facts") or []
     query_en = u["search_query_en"] or text
+    if line := corrections_module.retrieval_line(corrected, profile):
+        query_en = f"{query_en} {line}"              # retrieval only; nothing else reads it
 
     with _EMBED_LOCK:
         hits = default_retriever().search(query_en, k=TOP_K, mode="hybrid")
@@ -370,8 +427,11 @@ def match_schemes(request: MatchRequest):
         ))
 
     return MatchResponse(
-        profile_confidence=[ProfileField(field=k, value=profile[k], confidence=u["confidence"].get(k))
-                            for k in PROFILE_KEYS if profile.get(k) not in (None, [])],
+        profile_confidence=[
+            ProfileField(field=k, value=profile[k], confidence=u["confidence"].get(k),
+                         evidence=None if k in corrected else shown_evidence(u["evidence"].get(k), text),
+                         source="corrected" if k in corrected else "extracted")
+            for k in PROFILE_KEYS if profile.get(k) not in (None, []) or corrected.get(k) == "removed"],
         clarifying_question=question,
         notice=(f"We couldn't find a scheme called {name}. Here are schemes that may fit your situation."
                 if (name := unknown_scheme_name(text, u["search_query_en"])) else None),

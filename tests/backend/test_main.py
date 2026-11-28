@@ -1,8 +1,10 @@
 """main: split_documents, unknown_scheme_name, and POST /match's handler run
 end to end on the fixtures, with a fake retriever and the fake provider."""
 import pytest
+from fastapi.testclient import TestClient
 
 from app import main
+from app.corrections import CORRECTED_EVIDENCE
 from app.main import DEPENDENT_NOTE, MatchRequest, match_schemes, split_documents, unknown_scheme_name
 from app.understand import PROFILE_KEYS, UnderstandError
 
@@ -253,3 +255,126 @@ def test_an_unknown_language_falls_back_to_english(fake_llm, retriever):
 def test_match_request_limits(fields):
     with pytest.raises(ValueError):
         MatchRequest(**fields)
+
+
+# ---------------------------------------------------------------------------
+# Corrections, and what the person sees about their profile
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def match_spy(monkeypatch):
+    """Records what match() receives, and still runs it."""
+    seen = {}
+    real = main.match
+
+    def spy(profile, facts, hits, confidence=None, evidence=None):
+        seen.update(profile=profile, confidence=confidence, evidence=evidence)
+        return real(profile, facts, hits, confidence, evidence)
+
+    monkeypatch.setattr(main, "match", spy)
+    return seen
+
+
+@pytest.mark.parametrize("empty", [None, {}])
+def test_no_corrections_changes_nothing(fake_llm, retriever, empty):
+    r = retriever("fx-old-age-pension", "fx-farmer-support")
+    fake_llm.answer(UNDERSTOOD, EXPLAINED)
+    before = match_schemes(MatchRequest(query=TEXT, language="en")).model_dump()
+    # The same request again, with an empty corrections field: both caches hit, so no LLM call.
+    after = match_schemes(MatchRequest(query=TEXT, language="en", corrections=empty)).model_dump()
+    assert after == before
+    assert r.queries == [(TEXT, 10, "hybrid"), (TEXT, 10, "hybrid")]
+    assert len(fake_llm.prompts) == 2
+
+
+def test_each_field_shows_the_words_it_came_from(fake_llm, retriever):
+    retriever("fx-old-age-pension", "fx-farmer-support")
+    fake_llm.answer(UNDERSTOOD, EXPLAINED)
+    response = match_schemes(MatchRequest(query=TEXT, language="en"))
+    assert [(p.field, p.evidence, p.source) for p in response.profile_confidence] == [
+        ("occupation", "I am a farmer", "extracted"), ("state", "Andhra Pradesh", "extracted"),
+        ("age", "I am 40 years old", "extracted"), ("land_acres", "I own 2 acres", "extracted")]
+
+
+def test_corrections_reach_the_matcher_and_retrieval(fake_llm, retriever, match_spy):
+    r = retriever("fx-farmer-support", "fx-old-age-pension")
+    fake_llm.answer(UNDERSTOOD, {"schemes": []}, {"schemes": []}, {"question": "What is your income per year?"})
+    response = match_schemes(MatchRequest(query=TEXT, language="en",
+                                          corrections={"age": 70, "land_acres": 8, "occupation": " Dairy Farmer "}))
+
+    profile, confidence, evidence = match_spy["profile"], match_spy["confidence"], match_spy["evidence"]
+    assert (profile["age"], profile["land_acres"], profile["occupation"]) == (70, 8, "dairy farmer")
+    assert all(confidence[k] == "high" and evidence[k] == CORRECTED_EVIDENCE
+               for k in ("age", "land_acres", "occupation"))
+    assert evidence["state"] == "Andhra Pradesh"                       # untouched fields keep their words
+    # The occupation changed, so retrieval gets a line naming the corrected profile.
+    assert r.queries == [(f"{TEXT} State: Andhra Pradesh. Occupation: dairy farmer.", 10, "hybrid")]
+
+    shown = {p.field: p for p in response.profile_confidence}
+    assert (shown["age"].value, shown["age"].source, shown["age"].evidence) == (70, "corrected", None)
+    assert (shown["state"].source, shown["state"].evidence) == ("extracted", "Andhra Pradesh")
+    assert next(x for x in response.results if x.slug == "fx-farmer-support").status == "not_eligible"
+    assert main.understand(TEXT, "en")["profile"]["age"] == 40          # the cached understanding is untouched
+
+
+def test_a_correction_that_leaves_state_and_occupation_alone_leaves_retrieval_alone(fake_llm, retriever):
+    r = retriever("fx-old-age-pension", "fx-farmer-support")
+    fake_llm.answer(UNDERSTOOD, {"schemes": []}, {"schemes": []})
+    match_schemes(MatchRequest(query=TEXT, language="en", corrections={"land_acres": 3, "state": "andhra pradesh"}))
+    assert r.queries == [(TEXT, 10, "hybrid")]                          # land; state only confirmed
+
+
+def test_a_removed_field_is_shown_as_removed_and_is_unknown_to_the_matcher(fake_llm, retriever, match_spy):
+    retriever("fx-farmer-support", "fx-old-age-pension")
+    fake_llm.answer(UNDERSTOOD, {"schemes": []}, {"schemes": []}, {"question": "How old are you?"})
+    response = match_schemes(MatchRequest(query=TEXT, language="en", corrections={"age": None}))
+    assert match_spy["profile"]["age"] is None and "age" not in match_spy["confidence"]
+    removed = next(p for p in response.profile_confidence if p.field == "age")
+    assert (removed.value, removed.confidence, removed.evidence, removed.source) == (None, None, None, "corrected")
+    assert next(x for x in response.results if x.slug == "fx-farmer-support").status == "needs_checking"
+    assert response.clarifying_question == "How old are you?"
+
+
+def test_a_correction_restores_a_field_the_unit_guard_dropped(fake_llm, retriever, monkeypatch):
+    monkeypatch.setenv("UNIT_GUARD", "1")
+    retriever("fx-farmer-support")
+    fake_llm.answer(HECTARES, EXPLAINED)
+    response = match_schemes(MatchRequest(query=HECTARE_TEXT, language="en", corrections={"land_acres": 4.9}))
+    land = next(p for p in response.profile_confidence if p.field == "land_acres")
+    assert (land.value, land.source) == (4.9, "corrected")
+    assert response.results[0].status == "eligible"
+
+
+def test_words_from_the_translation_are_not_shown_as_the_persons_own(fake_llm, retriever):
+    text = "मैं आंध्र प्रदेश का किसान हूँ। मेरे पास 2 एकड़ ज़मीन है।"
+    hindi = {"search_query_en": "I am a farmer from Andhra Pradesh. I have 2 acres of land.",
+             "profile": {**dict.fromkeys(PROFILE_KEYS), "other_facts": [],
+                         "occupation": "farmer", "state": "Andhra Pradesh", "land_acres": 2},
+             "confidence": {"occupation": "high", "state": "high", "land_acres": "high"},
+             "evidence": {"occupation": "किसान", "state": "आंध्र प्रदेश", "land_acres": "I have 2 acres of land"},
+             "clarifying_question": None}
+    retriever("fx-farmer-support")
+    fake_llm.answer(hindi, {"schemes": []}, {"schemes": []}, {"question": "आपकी उम्र क्या है?"})
+    response = match_schemes(MatchRequest(query=text, language="hi"))
+    shown = {p.field: p.evidence for p in response.profile_confidence}
+    assert shown == {"occupation": "किसान", "state": "आंध्र प्रदेश", "land_acres": None}
+
+
+@pytest.mark.parametrize("bad", [{"age": "45"}, {"age": True}, {"family": "two kids"}, {"state": "Atlantis"},
+                                 {"age": 200}, ["age"]])
+def test_invalid_corrections_are_a_422(bad):
+    response = TestClient(main.app).post("/match", json={"query": TEXT, "language": "en", "corrections": bad})
+    assert response.status_code == 422
+
+
+def test_a_removal_that_could_add_decisiveness_is_a_422(fake_llm):
+    text = "I am a student in class 10 at a college."
+    student = {"profile": {**dict.fromkeys(PROFILE_KEYS), "other_facts": [],
+                           "education_class": 10, "education_stage": "undergraduate"},
+               "confidence": {"education_class": "high", "education_stage": "high"},
+               "evidence": {"education_class": "class 10", "education_stage": "college"},
+               "clarifying_question": None}
+    fake_llm.answer(student)
+    response = TestClient(main.app).post("/match", json={"query": text, "corrections": {"education_stage": None}})
+    assert response.status_code == 422
+    assert "education_stage can't be removed" in response.json()["detail"]

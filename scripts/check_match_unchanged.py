@@ -31,7 +31,15 @@ queries. It is therefore written outside the repo by default
 (~/.cache/yojanamitra/match_baseline.json). Reports name a query by its gold
 id, or by its cache key when it is not a gold row, and never by its text.
 
-Exit status: 0 when every compared response is identical, 1 otherwise.
+--allow PATH (repeatable) and --allow-file FILE name the differences a change
+is expected to make. Each is an exact JSON path, such as
+profile_confidence[0].source; wildcards are refused. Every allowed difference
+seen is listed, with its query, path and kind (added, removed or changed),
+and so is every unexpected one. Values are never printed, because they can
+quote what the person typed.
+
+Exit status: 0 when every difference is at an allowed path (or there is
+none), 1 otherwise.
 """
 import argparse
 import hashlib
@@ -96,24 +104,42 @@ def label_for(entry, labels):
 
 
 def diff_paths(a, b, path=""):
-    """Every path at which two JSON values differ."""
-    if type(a) is not type(b):
-        return [path or "."]
-    if isinstance(a, dict):
+    """(exact JSON path, kind) for every place two JSON values differ. kind is
+    "added" (only in the new response), "removed" (only in the baseline) or
+    "changed". Items past the end of the shorter list are reported one by
+    one, at their exact index. 1 and 1.0 count as different, as they would
+    in the bytes."""
+    if isinstance(a, dict) and isinstance(b, dict):
         out = []
         for key in sorted(set(a) | set(b)):
             sub = f"{path}.{key}" if path else key
-            out += diff_paths(a[key], b[key], sub) if key in a and key in b else [sub]
+            if key not in a:
+                out.append((sub, "added"))
+            elif key not in b:
+                out.append((sub, "removed"))
+            else:
+                out += diff_paths(a[key], b[key], sub)
         return out
-    if isinstance(a, list):
-        out = [p for i in range(min(len(a), len(b))) for p in diff_paths(a[i], b[i], f"{path}[{i}]")]
-        if len(a) != len(b):
-            out.append(f"{path} (length {len(a)} -> {len(b)})")
+    if isinstance(a, list) and isinstance(b, list):
+        out = [d for i in range(min(len(a), len(b))) for d in diff_paths(a[i], b[i], f"{path}[{i}]")]
+        out += [(f"{path}[{i}]", "removed") for i in range(len(b), len(a))]
+        out += [(f"{path}[{i}]", "added") for i in range(len(a), len(b))]
         return out
-    return [] if a == b else [path or "."]
+    return [] if (type(a) is type(b) and a == b) else [(path or "$", "changed")]
 
 
-_DOCUMENTS_PATH = re.compile(r"^results\[(\d+)\]\.documents(?:\[\d+\]| \(length .*\))?$")
+def allowed_paths(args):
+    """The exact JSON paths given with --allow and in --allow-file. No
+    wildcards: a path is allowed only if it is spelled out in full."""
+    paths = set(args.allow or [])
+    for file in args.allow_file or []:
+        for line in file.read_text(encoding="utf-8").splitlines():
+            if line.strip() and not line.lstrip().startswith("#"):
+                paths.add(line.strip())
+    bad = sorted(p for p in paths if any(c in p for c in "*?") or re.search(r"\[\s*\]|\[[^\]0-9]", p))
+    if bad:
+        sys.exit(f"error: --allow takes exact JSON paths such as profile_confidence[0].source; not {bad}")
+    return paths
 
 
 def run(args):
@@ -184,7 +210,12 @@ def main():
     ap.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
     ap.add_argument("--limit", type=int, help="only the first N cached queries (by cache key)")
     ap.add_argument("--unit-guard", action="store_true", help="run with UNIT_GUARD=1 (default: forced off)")
+    ap.add_argument("--allow", action="append", metavar="PATH",
+                    help="an exact JSON path that may differ, e.g. profile_confidence[0].source (repeatable)")
+    ap.add_argument("--allow-file", action="append", type=Path, metavar="FILE",
+                    help="a file of exact JSON paths that may differ, one per line (# comments allowed)")
     args = ap.parse_args()
+    allowed = allowed_paths(args)
 
     responses, refused = run(args)
     state = {"saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **code_state(),
@@ -210,31 +241,29 @@ def main():
     old = baseline["responses"]
     only_old = sorted(old[k]["label"] for k in set(old) - set(responses))
     only_new = sorted(responses[k]["label"] for k in set(responses) - set(old))
-    identical, documents_only, other = [], [], []
+    identical, allowed_seen, unexpected = 0, [], []
     for key in sorted(set(old) & set(responses), key=lambda k: old[k]["label"]):
-        paths = diff_paths(old[key]["response"], responses[key]["response"])
-        if not paths:
-            identical.append(key)
-        elif all(_DOCUMENTS_PATH.match(p) for p in paths):
-            documents_only.append(key)
-        else:
-            other.append((key, paths))
+        diffs = diff_paths(old[key]["response"], responses[key]["response"])
+        identical += not diffs
+        label = old[key]["label"]
+        allowed_seen += [(label, path, kind) for path, kind in diffs if path in allowed]
+        unexpected += [(label, path, kind) for path, kind in diffs if path not in allowed]
 
-    print(f"\ncompared {len(set(old) & set(responses))}: identical {len(identical)}, "
-          f"documents lists only {len(documents_only)}, other differences {len(other)}")
+    compared = len(set(old) & set(responses))
+    with_allowed = len({d[0] for d in allowed_seen})
+    with_unexpected = len({d[0] for d in unexpected})
+    print(f"\ncompared {compared}: identical {identical}; with allowed differences {with_allowed}; "
+          f"with unexpected differences {with_unexpected}")
+    print(f"allowed paths given: {len(allowed)}; seen: {len({d[1] for d in allowed_seen})}")
     if only_old or only_new:
         print(f"in the baseline but not answered now: {only_old}\nanswered now but not in the baseline: {only_new}")
-    for key in documents_only:
-        print(f"\n{old[key]['label']}: documents lists changed")
-        before, after = old[key]["response"]["results"], responses[key]["response"]["results"]
-        for b, a in zip(before, after):
-            if b["documents"] != a["documents"]:
-                print(f"  {b['slug']} ({len(b['documents'])} -> {len(a['documents'])} items), the items that differ:")
-                print(f"    before {[x for x in b['documents'] if x not in a['documents']]}")
-                print(f"    after  {[x for x in a['documents'] if x not in b['documents']]}")
-    for key, paths in other:
-        print(f"\n{old[key]['label']}: {len(paths)} differing paths, e.g. {paths[:8]}")
-    sys.exit(0 if not (documents_only or other or only_old or only_new) else 1)
+    print(f"\nevery allowed difference seen ({len(allowed_seen)}):")
+    for label, path, kind in allowed_seen:
+        print(f"  {label:26s} {kind:8s} {path}")
+    print(f"\nevery unexpected difference ({len(unexpected)}):")
+    for label, path, kind in unexpected:
+        print(f"  {label:26s} {kind:8s} {path}")
+    sys.exit(0 if not (unexpected or only_old or only_new) else 1)
 
 
 if __name__ == "__main__":

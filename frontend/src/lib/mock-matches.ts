@@ -6,10 +6,10 @@ import type { ApiMatchResponse } from "@/lib/api";
  */
 export const MOCK_RESPONSE: ApiMatchResponse = {
   profile_confidence: [
-    { field: "occupation", value: "farmer", confidence: "high" },
-    { field: "state", value: "Andhra Pradesh", confidence: "high" },
-    { field: "land_acres", value: 2, confidence: "medium" },
-    { field: "bpl_household", value: true, confidence: "low" },
+    { field: "occupation", value: "farmer", confidence: "high", evidence: "I am a farmer", source: "extracted" },
+    { field: "state", value: "Andhra Pradesh", confidence: "high", evidence: "Andhra Pradesh", source: "extracted" },
+    { field: "land_acres", value: 2, confidence: "medium", evidence: "2 acres of land", source: "extracted" },
+    { field: "bpl_household", value: true, confidence: "low", evidence: null, source: "extracted" },
   ],
   clarifying_question: "Could you please provide the total annual income for your household?",
   notice: null,

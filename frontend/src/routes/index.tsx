@@ -24,13 +24,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { UnderstoodPanel } from "@/components/understood-panel";
 import { ApiError, fetchMatches } from "@/lib/api";
+import type { Corrections } from "@/lib/profile-fields";
 import {
   LANGUAGES,
   type Condition,
   type Language,
   type MatchResponse,
-  type ProfileConfidence,
   type SchemeMatch,
 } from "@/lib/scheme-matches";
 
@@ -53,26 +54,47 @@ const MAX_CLARIFY_ROUNDS = 2;
 /** How long a request runs before the loading message says it can take a while. */
 const SLOW_AFTER_MS = 15_000;
 
-type MatchVariables = { query: string; language: Language; clarification?: string };
+type MatchVariables = {
+  query: string;
+  language: Language;
+  clarification?: string;
+  corrections?: Corrections;
+};
 
 function Index() {
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState<Language>("English");
-  // The description the person searched with. It stays the query for every
-  // clarification round; their answers travel separately as `clarification`.
+  // The description and language the person searched with. They stay the
+  // same for every later request; answers travel separately as
+  // `clarification`, and fixes to what was understood as `corrections`.
   const [originalQuery, setOriginalQuery] = useState("");
+  const [searchLanguage, setSearchLanguage] = useState<Language>("English");
   const [answers, setAnswers] = useState<string[]>([]);
   const [answer, setAnswer] = useState("");
   const [questionSkipped, setQuestionSkipped] = useState(false);
+  // Every correction sent so far, in React state only; never stored.
+  const [corrections, setCorrections] = useState<Corrections>({});
   const [response, setResponse] = useState<MatchResponse | null>(null);
+  // Bumped on every response, so the panel's unsent edits clear when new results arrive.
+  const [responseVersion, setResponseVersion] = useState(0);
 
   const mutation = useMutation({
-    mutationFn: ({ query, language, clarification }: MatchVariables) => fetchMatches(query, language, clarification),
+    mutationFn: ({ query, language, clarification, corrections }: MatchVariables) =>
+      fetchMatches(query, language, clarification, corrections),
     onSuccess: (data) => {
       setResponse(data);
       setQuestionSkipped(false);
+      setResponseVersion((version) => version + 1);
     },
   });
+
+  /** The original description and language, with every answer and correction so far. */
+  function followUp(nextAnswers: string[], nextCorrections: Corrections): MatchVariables {
+    const variables: MatchVariables = { query: originalQuery, language: searchLanguage };
+    if (nextAnswers.length > 0) variables.clarification = nextAnswers.join(" ");
+    if (Object.keys(nextCorrections).length > 0) variables.corrections = nextCorrections;
+    return variables;
+  }
   const slow = useSlowFlag(mutation.isPending, mutation.submittedAt);
   const error = mutation.error ? toApiError(mutation.error) : null;
 
@@ -81,9 +103,11 @@ function Index() {
     const description = query.trim();
     if (!description) return;
     setOriginalQuery(description);
+    setSearchLanguage(language);
     setAnswers([]);
     setAnswer("");
     setQuestionSkipped(false);
+    setCorrections({});
     setResponse(null);
     mutation.mutate({ query: description, language });
   }
@@ -93,11 +117,19 @@ function Index() {
     const text = answer.trim();
     if (!text) return;
     // Every answer so far goes with the original description, so a second
-    // round does not lose the first answer.
+    // round does not lose the first answer; so do the corrections.
     const next = [...answers, text];
     setAnswers(next);
     setAnswer("");
-    mutation.mutate({ query: originalQuery, language, clarification: next.join(" ") });
+    mutation.mutate(followUp(next, corrections));
+  }
+
+  /** "Update results" in the panel: this round's edits on top of the earlier
+   * corrections, all in one request. */
+  function updateCorrections(changes: Corrections) {
+    const next = { ...corrections, ...changes };
+    setCorrections(next);
+    mutation.mutate(followUp(answers, next));
   }
 
   function retry() {
@@ -111,6 +143,7 @@ function Index() {
     setAnswers([]);
     setAnswer("");
     setQuestionSkipped(false);
+    setCorrections({});
     setResponse(null);
   }
 
@@ -140,6 +173,8 @@ function Index() {
           error={mutation.isPending ? null : error}
           onRetry={retry}
           onStartOver={startOver}
+          responseVersion={responseVersion}
+          onCorrect={updateCorrections}
         />
       )}
     </main>
@@ -283,9 +318,26 @@ type ResultsScreenProps = {
   error: ApiError | null;
   onRetry: () => void;
   onStartOver: () => void;
+  /** Changes with every response, so the understood panel remounts and its unsent edits clear. */
+  responseVersion: number;
+  onCorrect: (changes: Corrections) => void;
 };
 
-function ResultsScreen({ response, question, answer, setAnswer, onAnswer, onSkip, updating, slow, error, onRetry, onStartOver }: ResultsScreenProps) {
+function ResultsScreen({
+  response,
+  question,
+  answer,
+  setAnswer,
+  onAnswer,
+  onSkip,
+  updating,
+  slow,
+  error,
+  onRetry,
+  onStartOver,
+  responseVersion,
+  onCorrect,
+}: ResultsScreenProps) {
   const sortedResults = [...response.results].sort(
     (a, b) => statusOrder[a.status] - statusOrder[b.status]
   );
@@ -321,7 +373,7 @@ function ResultsScreen({ response, question, answer, setAnswer, onAnswer, onSkip
         <div className="mt-6 flex items-center gap-3 rounded-lg border border-primary/30 bg-surface px-5 py-4" aria-live="polite">
           <LoaderCircle className="size-5 shrink-0 animate-spin text-primary" />
           <p className="text-base text-foreground">
-            Updating your results with your answer...
+            Updating your results...
             {slow && <span className="block text-sm text-muted-foreground">Still checking — this can take up to a minute.</span>}
           </p>
         </div>
@@ -338,7 +390,12 @@ function ResultsScreen({ response, question, answer, setAnswer, onAnswer, onSkip
 
       {question && <ClarifyPanel question={question} answer={answer} setAnswer={setAnswer} onAnswer={onAnswer} onSkip={onSkip} />}
 
-      <ProfileSummary profile={response.profile_confidence} />
+      <UnderstoodPanel
+        key={responseVersion}
+        profile={response.profile_confidence}
+        updating={updating}
+        onUpdate={onCorrect}
+      />
 
       {sortedResults.length === 0 ? (
         <div className="mt-8 rounded-lg border border-border bg-card px-6 py-10 text-center">
@@ -364,7 +421,9 @@ function ErrorBanner({ error, onRetry }: { error: ApiError; onRetry: () => void 
         <Icon className="mt-0.5 size-5 shrink-0 text-warning" />
         <p className="text-base text-foreground">
           <span className="font-semibold">{details.title}.</span> {error.message}
-          <span className="block text-sm text-muted-foreground">The results below are from before your answer.</span>
+          <span className="block text-sm text-muted-foreground">
+            The results below are from before your latest change.
+          </span>
         </p>
       </div>
       <Button variant="hero" size="lg" onClick={onRetry} className="shrink-0">Try again</Button>
@@ -396,34 +455,6 @@ function ClarifyPanel({ question, answer, setAnswer, onAnswer, onSkip }: {
       </div>
     </form>
   );
-}
-
-function ProfileSummary({ profile }: { profile: ProfileConfidence[] }) {
-  return (
-    <div className="mt-8 border-y border-border bg-surface px-5 py-5 sm:px-6">
-      <p className="text-sm font-semibold text-gold-soft">Here’s what we understood</p>
-      {profile.length === 0 ? (
-        <p className="mt-3 text-base text-muted-foreground">We couldn’t pick out any specific details from your description yet.</p>
-      ) : (
-        <div className="mt-3 flex flex-wrap gap-x-8 gap-y-3">
-          {profile.map((item) => (
-            <div key={item.field} className="flex items-center gap-2 text-base">
-              <span className="capitalize text-muted-foreground">{item.field.replaceAll("_", " ")}</span>
-              <span className="font-semibold text-foreground">{formatProfileValue(item.value)}</span>
-              {item.confidence && <span className="text-xs capitalize text-muted-foreground">{item.confidence} confidence</span>}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function formatProfileValue(value: ProfileConfidence["value"]): string {
-  if (value === null) return "—";
-  if (typeof value === "boolean") return value ? "Yes" : "No";
-  if (Array.isArray(value)) return value.join(", ");
-  return String(value);
 }
 
 /** "28 March 2024" from the API's "2024-03-28" (read as a calendar date, so

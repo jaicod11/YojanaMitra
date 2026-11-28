@@ -1,4 +1,5 @@
 import { MOCK_RESPONSE } from "@/lib/mock-matches";
+import type { Corrections } from "@/lib/profile-fields";
 import {
   LANGUAGE_CODES,
   type Condition,
@@ -22,6 +23,9 @@ export type ApiProfileField = {
   field: string;
   value: unknown;
   confidence: string | null;
+  /** Added with corrections; an older server leaves them out. */
+  evidence?: string | null;
+  source?: string;
 };
 
 export type ApiSchemeMatch = {
@@ -73,12 +77,46 @@ export class ApiError extends Error {
 // Request
 // ---------------------------------------------------------------------------
 
+/** The JSON body of a POST /match request. */
+export type MatchRequestBody = {
+  query: string;
+  language: string;
+  clarification?: string;
+  corrections?: Corrections;
+};
+
+/** The request body: the original description, its language, the person's
+ * clarification answers and every correction so far. Empty ones are left out,
+ * so a request without corrections is what it was before they existed. */
+export function matchRequestBody(
+  query: string,
+  language: Language,
+  clarification?: string,
+  corrections?: Corrections,
+): MatchRequestBody {
+  const body: MatchRequestBody = { query, language: LANGUAGE_CODES[language] };
+  if (clarification?.trim()) {
+    body.clarification = clarification.trim();
+  }
+  if (corrections && Object.keys(corrections).length > 0) {
+    body.corrections = corrections;
+  }
+  return body;
+}
+
 /**
  * POST /match. clarification is the person's answer(s) to a clarifying
  * question; the query stays the original description, and the server combines
- * the two. With VITE_USE_MOCK=true the built-in mock is returned instead.
+ * the two. corrections are the person's fixes to what was understood, all of
+ * them so far ({field: value}; null removes a field). With VITE_USE_MOCK=true
+ * the built-in mock is returned instead.
  */
-export async function fetchMatches(query: string, language: Language, clarification?: string): Promise<MatchResponse> {
+export async function fetchMatches(
+  query: string,
+  language: Language,
+  clarification?: string,
+  corrections?: Corrections,
+): Promise<MatchResponse> {
   if (import.meta.env.VITE_USE_MOCK === "true") {
     await new Promise((resolve) => setTimeout(resolve, 1100));
     return toMatchResponse(MOCK_RESPONSE);
@@ -89,13 +127,7 @@ export async function fetchMatches(query: string, language: Language, clarificat
     throw new ApiError("config", "This app is not connected to a server: VITE_API_BASE_URL is not set.");
   }
 
-  const body: { query: string; language: string; clarification?: string } = {
-    query,
-    language: LANGUAGE_CODES[language],
-  };
-  if (clarification?.trim()) {
-    body.clarification = clarification.trim();
-  }
+  const body = matchRequestBody(query, language, clarification, corrections);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -170,6 +202,8 @@ const CONFIDENCES: readonly Confidence[] = ["high", "medium", "low"];
  * - profile_confidence value: string / number / boolean / string[] kept as
  *   they are; anything else becomes text; null stays null
  * - profile_confidence confidence: high / medium / low, anything else null
+ * - profile_confidence evidence: a non-empty string, or null; source:
+ *   "corrected" when the server says so, "extracted" otherwise
  * - status: must be eligible / needs_checking / not_eligible; any other value
  *   rejects the response rather than being reinterpreted
  * - level: central / state, anything else null (no badge)
@@ -197,6 +231,9 @@ function toProfileField(item: Record<string, unknown>): ProfileConfidence {
   const value = item["value"];
   const confidence = item["confidence"];
   return {
+    evidence: nonEmptyString(item["evidence"]),
+    // Anything but "corrected" (including an older server's missing key) is extracted.
+    source: item["source"] === "corrected" ? "corrected" : "extracted",
     field: String(item["field"] ?? ""),
     value:
       value === null || value === undefined

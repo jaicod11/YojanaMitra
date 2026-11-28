@@ -163,14 +163,49 @@ limit is 40-79; you said 38".
   80% while the typed check used the 40% benchmark.
 - **Order:** eligible, then needs checking, then not eligible.
 
-**API and frontend.** FastAPI's `POST /match` takes the description, the
-language and an optional answer to a clarifying question. It returns up to 10
-schemes, each with:
+**6. The person corrects what was understood.** The results page shows
+"What we understood about you": each field, with the person's own words it
+came from ("From your words: '…'"). The person can edit any field, add one
+that was missed, or remove one ("not given"). Edits collect on the page, and
+one "Update results" button re-runs the search with all of them
+(`backend/app/corrections.py`):
+- **A corrected value enters at high confidence.** It never carries more
+  weight than the same number typed in the description. A corrected income
+  has no "family" or "my own" basis, and corrected land isn't "owned", so
+  neither can rule a scheme out on an income cap or a land limit.
+- **Confirming the extracted value keeps its original words.** "Our family
+  income is 1.5 lakh" keeps its family basis; only its confidence rises.
+- **Removing a field makes results only less decisive.** The one removal that
+  could do the opposite is refused: the level of study while a school class
+  is still given, because the matcher reads the level from the class.
+- **A changed or removed state or occupation reaches retrieval too,** as a
+  short English line such as "State: Telangana. Occupation: farmer.".
+- **The cached understanding is never changed.** Corrections live in the
+  page's memory only, and are re-sent with every request.
+
+**API and frontend.** FastAPI's `POST /match` takes:
+- `query`: the description;
+- `language`;
+- `clarification`: optional, the answers to clarifying questions;
+- `corrections`: optional, `{field: value}`. A value sets a field, and `null`
+  removes it. Only the 15 editable fields are accepted, each with its type
+  and range; anything else gives a 422.
+
+It returns up to 10 schemes, each with:
 - status and reason;
 - conditions to check;
 - the cited clause;
 - the documents list;
 - the apply link.
+
+It also returns `profile_confidence`, one entry per understood field:
+- `field`, `value` and `confidence`;
+- `evidence`: the person's own words, or `null` for a corrected field and for
+  words taken from the English translation of non-English input;
+- `source`: `"extracted"` or `"corrected"`.
+
+A removed field is listed with a `null` value. With no corrections, the
+response is what it was before corrections existed, plus those two keys.
 
 It also returns the clarifying question, when one is needed. The documents list is split from the scheme
 page's documents text in code. A number that belongs to a document's name,
@@ -570,7 +605,23 @@ cd frontend && npm run typecheck     # tsc --noEmit
 - **The API:** `split_documents`, the unknown-scheme notice, and the
   `POST /match` handler end to end, with a fake retriever and a fake provider,
   including degraded mode.
-- **The frontend:** `toMatchResponse()` in `frontend/src/lib/api.ts`.
+- **The frontend:**
+  - `toMatchResponse()` in `frontend/src/lib/api.ts`;
+  - the request body;
+  - the "What we understood about you" panel, in jsdom. Edits collect
+    locally, one request carries them all, and the button is disabled while
+    a request runs.
+- **Corrections:**
+  - validation of every field;
+  - the overlay never changes its input;
+  - a corrected value is never more decisive than the same value typed;
+  - "same as extracted" compares normalised values;
+  - the retrieval line;
+  - a property test over 1,500 generated profiles that a removal only makes
+    results less decisive;
+  - the frontend's copy of the allowlist matches the backend's;
+  - through the API: corrections reach the matcher, a request with no
+    corrections is unchanged, and invalid ones get a 422.
 - **The unit guard:**
   - each rule, in English, Hindi and Telugu;
   - that it works on a copy;
@@ -589,6 +640,9 @@ read-only scripts check changes against it. None makes an LLM call:
   queries and diffs the responses against a baseline saved with `--save`.
   - It refuses any query that would need an LLM call, so it spends no quota.
   - It reads copies of the caches, so it never writes to `data/cache`.
+  - `--allow` and `--allow-file` name the exact JSON paths a change is
+    expected to touch, with no wildcards. It lists every allowed difference
+    it sees, and exits 1 on anything else.
   - The baseline is kept outside the repo, in
     `~/.cache/yojanamitra/match_baseline.json`, because it holds what people
     typed.

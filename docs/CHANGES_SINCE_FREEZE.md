@@ -34,6 +34,9 @@ All changes below live in these files:
   `scripts/check_match_unchanged.py` (#14 and #15) and
   `scripts/check_split_documents.py` (#15).
 
+#16 changes `backend/app/main.py` and `scripts/check_match_unchanged.py`
+again, and adds `backend/app/corrections.py`.
+
 No frozen file changed.
 
 This log was compiled from the code and the work sessions, not from git.
@@ -55,7 +58,9 @@ scored once, on 2026-10-29, after changes 1–12 (see
 Since then:
 - **#13:** tests and CI, with no application code changed;
 - **#14:** the unit guard, behind `UNIT_GUARD`, off by default;
-- **#15:** a display-only fix to the documents list.
+- **#15:** a display-only fix to the documents list;
+- **#16:** the person's corrections. They change a status, or what is
+  retrieved, only when the person submits one.
 
 ## Summary
 
@@ -76,6 +81,7 @@ Since then:
 | 13 | Automated tests and CI | **No:** tests and CI only, with no application code changed | The suite itself; a SHA-256 manifest of `data/index`, `data/interim` and `data/gold`, unchanged; `git diff` shows no change under `backend/` or `scripts/` |
 | 14 | Unit guard (`app/unit_guard.py`) | **Only when on.** Drop-only, behind `UNIT_GUARD`, default off. When on, it can move a status to needs_checking, never to eligible or not_eligible | Corpus scan of all 220 cached understandings: 0 drops; a property test over 1,500 generated profiles; `/match` on 98 cached queries, flag off and on, identical apart from #15 |
 | 15 | `split_documents` keeps a number that belongs to a document name | **No:** display only | Corpus scan of 2,062 documents lists: 4 change, 0 lose an item; `/match` on 98 cached queries: 5 responses differ, in their documents lists only |
+| 16 | Corrections (`app/corrections.py`): the person edits or removes understood fields | **Only when the person submits a correction;** corrected values enter at high confidence. It can change which schemes are retrieved, only when the person corrects state or occupation | A removal property test over 1,500 profiles; conservativeness tests against the matcher; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: 0 unexpected differences, the 742 allowed ones all the two new keys |
 
 Across every step, nothing moves a status upward, and nothing produces
 `not_eligible` that the matcher did not already produce.
@@ -455,7 +461,8 @@ against which code, and where the scored run's understand outputs came from.
 - **Afterwards:**
   - #13 added tests and CI;
   - #14 added the unit guard, off by default;
-  - #15 is a display-only documents fix.
+  - #15 is a display-only documents fix;
+  - #16 adds the person's corrections.
 
   None of them touches a frozen component.
   - The deployed retrieval mode is still hybrid, although dense scored higher
@@ -645,6 +652,143 @@ against which code, and where the scored run's understand outputs came from.
   - ysrpk, "factor 8 or 9) Bilateral", loses the "9)".
 - **Statuses:** **cannot change a status.** Display only: `documents` is
   built after `finalize()` and feeds nothing else.
+
+## 16. Corrections: the person edits what was understood
+
+- **What** (2026-11-28; uncommitted at the time of writing):
+  - **The request:** `POST /match` takes an optional `corrections` object,
+    `{field: value}`.
+    - **Fields:** only the 15 in `corrections.EDITABLE`, each with its type
+      and range: occupation, state, age, gender, income, land, caste
+      category, school class, level of study, residence, marital status,
+      disability %, minority, BPL and board registration.
+    - **Not editable:** `other_facts`, `family`, `applying_for` and
+      `prior_benefit_schemes`.
+    - **Removal:** `null` removes a field ("not given").
+    - **Invalid entries:** a 422, through a validator on `MatchRequest`.
+  - **The overlay** (`backend/app/corrections.py`): `main.py` applies the
+    corrections after `understand()` and after the unit guard, so a
+    correction can restore a field the guard dropped. It works on a copy, and
+    the cached understand() result is never changed.
+    - **A set value** enters at confidence "high", with the evidence marker
+      `[corrected]`. The marker names no basis, so the matcher reads a
+      corrected income as basis unknown and corrected land as ownership
+      unknown. A correction is therefore never more decisive than the same
+      number typed without "our family" or "I own": over a cap or a limit it
+      is unknown, never a fail.
+    - **The same value as extracted,** compared normalised (state case,
+      150000 vs 150000.0, an occupation's case and spacing), is a
+      confirmation. It keeps the extracted evidence, and only its confidence
+      rises to "high".
+    - **A removal** sets the value to null and drops its confidence and
+      evidence.
+    - **The one refused removal:** the level of study while a school class
+      is still given gets a 422. The matcher reads the stage from the class
+      when no stage is stated, so that removal could turn an unknown stage
+      check into a pass.
+  - **Retrieval:** when the person changes or removes their state or
+    occupation, `main.py` appends a short English line to the retrieval query
+    only, naming the corrected profile's state and occupation, for example
+    "State: Telangana. Occupation: farmer.". With no such correction the
+    query is byte-identical. A removed field is simply left out of the line.
+  - **The response:**
+    - `ProfileField` gains `evidence` and `source`, both additive:
+      - `evidence` is the span or spans the field came from, when they occur
+        in what the person wrote. It is null for a corrected field, and for a
+        span taken from the English translation of non-English input.
+      - `source` is "extracted" or "corrected".
+    - A removed field is listed with a null value.
+  - **The frontend:**
+    - "What we understood about you" (`src/components/understood-panel.tsx`)
+      replaces the profile summary.
+    - **Each field:** its label and value, and either "From your words:
+      '…'", "You told us" or "You removed this". Each mark has an icon and
+      text.
+    - **Controls:** Edit, Remove, Undo, and "Add a detail". Every control is
+      at least 44 px, with an aria-label.
+    - **Sending:** edits collect locally, and one "Update results" button
+      sends them all with the original query and language. It is disabled
+      while a request runs.
+    - **Storage:** corrections are kept in React state only.
+    - **Allowlist:** `src/lib/profile-fields.ts` copies it, and a pytest
+      checks the copy against the backend's.
+  - **Tooling:** `scripts/check_match_unchanged.py` gains `--allow` and
+    `--allow-file`. They take exact JSON paths and refuse wildcards. Every
+    allowed difference seen is listed, and the exit status is 0 only when
+    nothing else differs. This replaces the documents-only class added for
+    #15.
+- **Why there is no environment flag** (CLAUDE.md rule 2). Rule 2 puts
+  anything that can change a status behind a flag that is off by default.
+  Here the request's own `corrections` field is that switch, agreed with the
+  owner on 2026-11-28:
+  - Nothing changes unless the person submits a correction. A request
+    without one, or with an empty one, runs exactly the old path; checked
+    below.
+  - A server flag would make the panel's Edit control silently do nothing,
+    unless every deployment remembered to set it.
+- **Evidence:**
+  - **Unchanged without corrections:** `/match` was run on the 98 cached
+    queries that need no LLM call, against two baselines saved from the
+    committed code (`253f9f3`) before any change, one with `UNIT_GUARD` off
+    and one with it on. The only allowed paths were
+    `profile_confidence[i].evidence` and `.source` (i = 0–17).
+    - **Both runs:** 0 unexpected differences. The 742 allowed differences
+      were all additions of those two keys, 371 each. 1 response was
+      identical, having no profile fields.
+    - **The method:** the scratch-copy method of #12 was not used. This
+      script reads copies of the caches itself and refuses any LLM call.
+    - **What it can't cover:** a corrected query needs a fresh explain call,
+      which the script refuses. The corrected path is covered by the
+      stubbed tests below.
+  - **Tests:**
+    - `tests/backend/test_corrections.py`:
+      - validation of every field and type;
+      - the overlay never changes its input;
+      - high confidence, the `[corrected]` marker, and confirmations keeping
+        their evidence;
+      - normalised "same as extracted";
+      - matcher scenarios: a corrected income over a family cap is unknown
+        where "our family income is …" fails, and corrected land over a limit
+        is unknown where "I own …" fails;
+      - the guard-then-correct order, and the retrieval line;
+      - the frontend allowlist copy;
+      - a property test over 1,500 generated profiles and seven schemes.
+        Removals only ever leave a status alone or make it needs_checking,
+        through the matcher and through `finalize()`, and a condition only
+        ever becomes unknown. The refused stage removal is the only case that
+        could add decisiveness.
+    - **API tests** (`tests/backend/test_main.py`, with understand and
+      explain stubbed):
+      - corrections reach `match()`, at high confidence with the marker;
+      - the line reaches retrieval only for a changed state or occupation;
+      - removed fields are listed and unknown to the matcher;
+      - `corrections` absent, null and `{}` all give an identical response;
+      - translation spans are not shown as the person's words;
+      - invalid corrections and the refused removal are a 422, through
+        FastAPI's test client.
+    - **vitest:** the adapter's new fields; the request body; the panel in
+      jsdom (edits collect locally, one request carries them all, the
+      button is disabled while a request runs, bad values are caught, every
+      control has an accessible name and the 44 px classes); and the edit →
+      request flow.
+    - **A real problem the panel test caught:** the browser's own min/max
+      check on the number input blocked the submit and showed its own
+      tooltip in place of the panel's message. The editor form now uses
+      `noValidate`.
+- **Statuses:** **can change a status only when the person submits a
+  correction; corrected values enter at high confidence.** Corrections **can
+  change which schemes are retrieved, only when the person corrects state or
+  occupation.** A removal can only make a status less decisive.
+- **Cost:** a submitted correction that changes a value changes the
+  explanation prompt. So each "Update results" spends 1–2 LLM calls for
+  `explain()`, and possibly 1 for a clarifying question. `understand()`
+  stays cached, because the text doesn't change.
+- **Known gaps:**
+  - The model isn't told a value was corrected, so a reason may say "you
+    said 45".
+  - The panel's labels are English only, like the rest of the UI.
+  - `bun.lock` was not updated for the new dev dependencies
+    (`@testing-library/react`, `@testing-library/dom` and `jsdom`).
 
 ## Known gaps
 

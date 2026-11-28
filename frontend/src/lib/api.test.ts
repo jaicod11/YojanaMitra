@@ -199,10 +199,12 @@ describe("toMatchResponse: defaults, never changes", () => {
     );
     expect(response.notice).toBeNull();
     expect(response.clarifying_question).toBeNull();
+    // An older server sends no evidence or source: they default to none and "extracted".
+    const defaults = { evidence: null, source: "extracted" };
     expect(response.profile_confidence).toEqual([
-      { field: "age", value: 40, confidence: "high" },
-      { field: "prior_benefit_schemes", value: ["PM-KISAN", "2"], confidence: null },
-      { field: "family", value: '{"children":2}', confidence: null },
+      { field: "age", value: 40, confidence: "high", ...defaults },
+      { field: "prior_benefit_schemes", value: ["PM-KISAN", "2"], confidence: null, ...defaults },
+      { field: "family", value: '{"children":2}', confidence: null, ...defaults },
     ]);
   });
 
