@@ -1,0 +1,19 @@
+{
+  "slug": "fx-old-age-pension",
+  "scheme_name": "Old Age Pension Yojana",
+  "state": null,
+  "level": "central",
+  "tags": [
+    "Pension",
+    "Senior Citizen"
+  ],
+  "description": "A monthly pension for elderly people from poor households.",
+  "benefits_text": "Rs. 1,000 per month.",
+  "eligibility_text": "The applicant must be 60 years of age or above. The annual family income must not exceed Rs. 1,00,000. The applicant must belong to a Below Poverty Line household. The applicant must be a citizen of India. The applicant must not be receiving any other pension. Pension is credited to the applicant's bank account every month.",
+  "application_process_text": "Apply online on the scheme's portal.",
+  "documents_text": "Age proof1. Income Certificate2. BPL Card",
+  "faq_text": "",
+  "last_updated": "2024-03-28",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-old-age-pension",
+  "parse_flags": []
+}

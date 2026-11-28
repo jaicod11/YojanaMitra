@@ -38,6 +38,11 @@ Everything this module adds sits outside the frozen components
   asks for verbatim residuals but does not enforce it). The matcher's fixed
   "requires a dependent" line is not scheme text: it is left out of
   unverified_conditions and reported as requires_dependent_note instead
+- unit guard (app/unit_guard.py, off unless UNIT_GUARD=1): right after
+  understand(), on a copy, it drops a number that ignored a unit its own
+  evidence states (a monthly income not x12, "2 lakh" kept as 2, hectares
+  kept as acres). Drop-only: it can move a status to needs_checking, never
+  to eligible or not_eligible
 
 CORS: the browser calls POST /match directly, so the frontend's origin must be
 listed in ALLOWED_ORIGINS (see .env.example).
@@ -66,6 +71,7 @@ from uvicorn.logging import DefaultFormatter
 
 from app import generate
 from app import matcher as matcher_module
+from app import unit_guard
 from app.generate import explain
 from app.postprocess import collect, finalize, is_grounded
 from app.matcher import match, select_clarifying_field
@@ -128,6 +134,35 @@ _DOC_HEADER = re.compile(r"^(?:indicative\s+|required\s+|necessary\s+)?documents
                          r"|^list of documents$|documents required$", re.I)
 # "TS Rythu Bheema Pathakam Documents Required Claim Form" -> "Claim Form"
 _DOC_LEAD_IN = re.compile(r"^.{0,60}?documents?\s+(?:required|needed|list)\s*(?=[A-Z])", re.I)
+# A number after a word that names a numbered thing belongs to the item:
+# "Passing certificate of class 12.Date of Birth Certificate", "Form 14. B.",
+# "as per Annexure 1.Along with", "No. 5. Bank passbook". The items still split
+# there, but the number stays with the item before it. That holds when a space
+# separates word and number, unless the number continues the list's own
+# numbering ("1. Aadhaar 2. Mobile No 3. Photo"). Glued to the word ("Claim
+# Form1. Death Certificate2.") it is list numbering, as before.
+_NAMES_A_NUMBER = re.compile(r"\b(?:class|standard|std|form|annexure|annex|appendix|schedule|section|rule|article|"
+                             r"chapter|clause|para|paragraph|grade|semester|no)\.?$", re.I)
+
+
+def _split_list_numbers(text):
+    """_DOC_NUMBER.split(text), except that a number belonging to the item
+    before it stays on that item."""
+    pieces, start, last = [], 0, None
+    for m in _DOC_NUMBER.finditer(text):
+        number = re.search(r"\d+", m.group()).group()
+        piece = text[start:m.start()]
+        spaced = m.group()[:1].isspace()
+        if spaced and _NAMES_A_NUMBER.search(piece) and not (last is not None and int(number) == last + 1):
+            # "class 12": the number is part of this item; keep a ")" that closes a "(" in it.
+            closes = m.group().rstrip().endswith(")") and piece.count("(") > piece.count(")")
+            pieces.append(f"{piece} {number}{')' if closes else ''}")
+        else:
+            pieces.append(piece)
+            last = int(number)
+        start = m.end()
+    pieces.append(text[start:])
+    return pieces
 
 
 def split_documents(text):
@@ -135,8 +170,8 @@ def split_documents(text):
     if not text or not text.strip():
         return []
     parts = [text]
-    for pattern in (_DOC_BULLET, _DOC_NUMBER, _DOC_SENTENCE, _DOC_RUN_ON):
-        parts = [piece for part in parts for piece in pattern.split(part)]
+    for split in (_DOC_BULLET.split, _split_list_numbers, _DOC_SENTENCE.split, _DOC_RUN_ON.split):
+        parts = [piece for part in parts for piece in split(part)]
     items = []
     for i, p in enumerate(parts):
         p = re.sub(r"\s+", " ", p or "").strip(" .;:,-–—")
@@ -287,6 +322,9 @@ def match_schemes(request: MatchRequest):
     except UnderstandError as e:
         log.warning("understand() failed, continuing without a profile: %s", e)
         u = EMPTY_UNDERSTANDING                      # no provider: keep going without a profile
+    if unit_guard.enabled():
+        # Drop-only, on a copy; off unless UNIT_GUARD=1 (app/unit_guard.py).
+        u, _drops = unit_guard.apply(u)
     profile = u["profile"]
     facts = profile.get("other_facts") or []
     query_en = u["search_query_en"] or text

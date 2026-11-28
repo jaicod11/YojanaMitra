@@ -1,0 +1,19 @@
+{
+  "slug": "fx-farmer-support",
+  "scheme_name": "Farmer Income Support Scheme",
+  "state": "Andhra Pradesh",
+  "level": "state",
+  "tags": [
+    "Farmer",
+    "Income Support"
+  ],
+  "description": "Annual income support for small farmers in Andhra Pradesh.",
+  "benefits_text": "Rs. 12,000 per year, paid in three instalments.",
+  "eligibility_text": "The applicant must be a farmer. The applicant must be a resident of Andhra Pradesh. The applicant must be between 18 and 60 years of age. The farmer must own not more than 5 acres of agricultural land. The farmer should have a bank account in their name. Applicants must be between 18 and 59 years of age at the time of enrolment.",
+  "application_process_text": "Apply online on the scheme's portal.",
+  "documents_text": "Aadhaar CardLandholding papers",
+  "faq_text": "",
+  "last_updated": "2024-03-28",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-farmer-support",
+  "parse_flags": []
+}

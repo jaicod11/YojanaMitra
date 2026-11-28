@@ -1,0 +1,54 @@
+{
+  "slug": "fx-farmer-support",
+  "constraints": {
+    "age": {
+      "min": 18,
+      "max": 60
+    },
+    "income": {
+      "max_annual_inr": null,
+      "basis": null
+    },
+    "gender": null,
+    "category": null,
+    "occupation": [
+      "farmer"
+    ],
+    "land": {
+      "max_acres": 5.0,
+      "min_acres": null
+    },
+    "education": {
+      "stage": null,
+      "min_class": null,
+      "max_class": null
+    },
+    "state": "Andhra Pradesh",
+    "residence": null,
+    "marital_status": null,
+    "family": {
+      "requires_dependent": null,
+      "notes": null
+    },
+    "citizen_of_india": null,
+    "bpl_household": null,
+    "requires_bocw_registration": null,
+    "not_availing_other_scheme": null,
+    "residual_conditions": [
+      "The farmer should have a bank account in their name.",
+      "Applicants must be between 18 and 59 years of age at the time of enrolment."
+    ]
+  },
+  "provenance": {
+    "occupation": "The applicant must be a farmer.",
+    "state": "The applicant must be a resident of Andhra Pradesh.",
+    "age": "The applicant must be between 18 and 60 years of age.",
+    "land": "The farmer must own not more than 5 acres of agricultural land."
+  },
+  "parse_flags": [],
+  "eligibility_text_chars": 330,
+  "provider": "fixture",
+  "model": "fixture",
+  "timestamp": "2026-11-28T00:00:00+00:00",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-farmer-support"
+}

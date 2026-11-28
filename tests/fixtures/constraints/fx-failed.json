@@ -1,0 +1,42 @@
+{
+  "slug": "fx-failed",
+  "extraction_failed": true,
+  "failure_reason": "provenance.occupation is not an exact substring of eligibility_text: 'The applicant should be a skilled artisan'",
+  "constraints": {
+    "age": {
+      "min": null,
+      "max": null
+    },
+    "income": {
+      "max_annual_inr": null,
+      "basis": null
+    },
+    "gender": null,
+    "category": null,
+    "occupation": null,
+    "land": {
+      "max_acres": null,
+      "min_acres": null
+    },
+    "education": {
+      "stage": null,
+      "min_class": null,
+      "max_class": null
+    },
+    "state": null,
+    "residence": null,
+    "marital_status": null,
+    "family": {
+      "requires_dependent": null,
+      "notes": null
+    },
+    "residual_conditions": []
+  },
+  "provenance": {},
+  "parse_flags": [],
+  "eligibility_text_chars": 71,
+  "provider": null,
+  "model": null,
+  "timestamp": "2026-11-28T00:00:00+00:00",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-failed"
+}

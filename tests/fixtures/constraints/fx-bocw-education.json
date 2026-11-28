@@ -1,0 +1,52 @@
+{
+  "slug": "fx-bocw-education",
+  "constraints": {
+    "age": {
+      "min": null,
+      "max": null
+    },
+    "income": {
+      "max_annual_inr": null,
+      "basis": null
+    },
+    "gender": null,
+    "category": null,
+    "occupation": [
+      "construction worker"
+    ],
+    "land": {
+      "max_acres": null,
+      "min_acres": null
+    },
+    "education": {
+      "stage": null,
+      "min_class": null,
+      "max_class": null
+    },
+    "state": null,
+    "residence": null,
+    "marital_status": null,
+    "family": {
+      "requires_dependent": true,
+      "notes": null
+    },
+    "citizen_of_india": null,
+    "bpl_household": null,
+    "requires_bocw_registration": true,
+    "not_availing_other_scheme": null,
+    "residual_conditions": [
+      "The worker must have been registered with the Board for at least one year."
+    ]
+  },
+  "provenance": {
+    "occupation": "The applicant must be a construction worker registered with the Telangana Building and Other Construction Workers Welfare Board.",
+    "requires_bocw_registration": "The applicant must be a construction worker registered with the Telangana Building and Other Construction Workers Welfare Board.",
+    "family": "The assistance is for the children of the registered worker."
+  },
+  "parse_flags": [],
+  "eligibility_text_chars": 264,
+  "provider": "fixture",
+  "model": "fixture",
+  "timestamp": "2026-11-28T00:00:00+00:00",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-bocw-education"
+}

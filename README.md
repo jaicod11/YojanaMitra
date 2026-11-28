@@ -90,6 +90,18 @@ English, the search query is the person's own text. For Hindi and Telugu it
 is a sentence-by-sentence translation that must keep every number and
 negation.
 
+**An optional unit guard backs this up.** It is off by default and turned on
+with `UNIT_GUARD=1`. The checks above let a number through even when it
+skipped a unit its own evidence states. The guard then drops the field:
+- a monthly income not multiplied by 12 ("8,000 a month" kept as 8,000);
+- a lakh or crore amount below 1,000 ("2 lakh" kept as 2);
+- hectares kept as acres ("2 hectares" kept as 2).
+
+It never converts the number, so the field simply becomes unknown, and can
+become the clarifying question. Dropping information can only move a scheme
+to "needs checking", never to "eligible" or "not eligible"
+(`backend/app/unit_guard.py`).
+
 **2. Retrieve.** Scheme pages are split into 15,825 chunks, and each query
 runs two searches over them:
 - **BM25:** keyword search.
@@ -160,7 +172,9 @@ schemes, each with:
 - the documents list;
 - the apply link.
 
-It also returns the clarifying question, when one is needed. When the person
+It also returns the clarifying question, when one is needed. The documents list is split from the scheme
+page's documents text in code. A number that belongs to a document's name,
+such as "class 12", "Form 14" or "Annexure 1", stays with it. When the person
 names a scheme the corpus doesn't contain, it adds a notice saying so instead
 of quietly substituting another. The React frontend shows each result as a
 card with "Conditions to check", "See the exact eligibility rule", "Documents
@@ -482,9 +496,11 @@ the per-row records rather than read from a metrics block.
 
 Setup:
 - **Python 3.13:** `pip install -r backend/requirements.txt`.
-- **Node.js and npm:** run `npm install` in `frontend/`.
+- **Node.js and npm:** run `npm install` in `frontend/`. The Node version is
+  pinned in `frontend/.nvmrc`.
 - **Repo-root `.env`:** copy `.env.example` and fill in the Gemini and/or
-  Groq API keys.
+  Groq API keys. `UNIT_GUARD=1` there, or in the environment, turns on the
+  unit guard (see [How it works](#how-it-works)). It is off by default.
 - **`frontend/.env`:** must contain `VITE_API_BASE_URL=http://localhost:8000`.
   It is gitignored, so a fresh checkout has to create it. Vite reads it at
   start-up.
@@ -516,6 +532,84 @@ Open **http://localhost:8080**.
 
 The classifier runs separately with `python scripts/classifier/run_all.py`,
 which takes about 5 minutes on an 8-core laptop.
+
+## Tests
+
+**The tests never call an LLM, never load bge-m3, never touch the network,
+and never read `data/`.** They need no API keys and no data folder, so they
+run the same on a fresh clone as on this laptop. `tests/conftest.py` enforces
+this rather than trusting it: any test that opens a file under `data/` or a
+`.env` file, reaches a provider, loads the model or the index, or opens a
+socket fails, even if the code under test catches the error.
+
+From the repo root:
+
+```bash
+pip install -r backend/requirements.txt -r requirements-dev.txt
+python -m pytest                     # backend, about 5 s
+cd frontend && npm test              # frontend adapter (vitest)
+cd frontend && npm run typecheck     # tsc --noEmit
+```
+
+**What they cover:**
+- **The matcher:** the core status rules, and one test for each of the seven
+  v2 rules, with that rule switched on and off. The clarifying-question choice
+  is covered too.
+- **Post-processing:**
+  - caveats, and the stricter-bound rules (b), (c) and (d);
+  - a property test over 3,000 generated inputs: `finalize()` never moves a
+    status upward and never produces `not_eligible`.
+- **Understanding:** validation of hand-written model answers, including
+  evidence spans, number conversions, speaker-only age and gender, and
+  translations. `understand()` is also run with a fake provider, through its
+  retry, field-drop, invalid-answer and cache paths.
+- **Generation:**
+  - per-scheme answer validation;
+  - the eligibility-claim detector in English, Hindi and Telugu;
+  - `explain()` with a fake provider, through its fallback and cache paths.
+- **The API:** `split_documents`, the unknown-scheme notice, and the
+  `POST /match` handler end to end, with a fake retriever and a fake provider,
+  including degraded mode.
+- **The frontend:** `toMatchResponse()` in `frontend/src/lib/api.ts`.
+- **The unit guard:**
+  - each rule, in English, Hindi and Telugu;
+  - that it works on a copy;
+  - that the flag is off by default and, when off, never runs;
+  - a property test over 1,500 generated profiles: the guard only removes
+    information, so a status can only become "needs checking".
+
+**Checks against the real data.** The tests can't read `data/`, so three
+read-only scripts check changes against it. None makes an LLM call:
+- `scripts/check_unit_guard.py` shows the fields the guard would drop
+  across every cached understanding.
+- `scripts/check_split_documents.py` compares the old and new
+  `split_documents` over all 2,066 scheme records. It lists every item-count
+  drop.
+- `scripts/check_match_unchanged.py` runs the `/match` handler on cached
+  queries and diffs the responses against a baseline saved with `--save`.
+  - It refuses any query that would need an LLM call, so it spends no quota.
+  - It reads copies of the caches, so it never writes to `data/cache`.
+  - The baseline is kept outside the repo, in
+    `~/.cache/yojanamitra/match_baseline.json`, because it holds what people
+    typed.
+
+**The data comes from synthetic fixtures** in `tests/fixtures/`: six scheme
+records, their constraint records and chunks, in the same shapes as
+`data/interim/` and `data/processed/`. The constraint records pass the
+extraction pipeline's own validators, and the chunks are generated by the
+real chunker (`python tests/fixtures/make_chunks.py`).
+
+**Known bugs are pinned as strict `xfail` tests,** each with its reason. They
+document the current behaviour of the frozen modules without changing them.
+If one is fixed, its test starts passing, and pytest fails until the mark is
+removed.
+
+**CI** (`.github/workflows/ci.yml`) runs on every push to `main` and every
+pull request:
+- **Backend job:** pytest on Python 3.13, with the CPU build of torch.
+- **Frontend job:** `npm ci`, the typecheck, the tests and a production build.
+
+No secrets are used.
 
 ## Tech stack
 
@@ -564,6 +658,9 @@ frontend/           React + TypeScript UI
 scripts/            PDF parsing, category labelling, constraint extraction,
                     chunking and index build, evaluation, data restore
 scripts/classifier/ the scheme category classifier
+tests/              pytest suite (tests/backend/), its guards (conftest.py) and
+                    synthetic fixtures (tests/fixtures/)
+.github/workflows/  CI: backend tests, frontend typecheck, tests and build
 data/gold/          the gold evaluation set and its README
 data/eval/          evaluation outputs: dev runs, the test run, classifier results
 docs/               CLASSIFIER.md, CHANGES_SINCE_FREEZE.md, HANDOFF.md,

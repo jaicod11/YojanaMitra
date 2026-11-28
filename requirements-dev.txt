@@ -1,0 +1,8 @@
+# Test dependencies, on top of backend/requirements.txt:
+#
+#     pip install -r backend/requirements.txt -r requirements-dev.txt
+#     python -m pytest
+#
+# The tests never call an LLM, load bge-m3, touch the network or read data/
+# (see tests/conftest.py), so they need no API keys and no data folder.
+pytest==8.4.2

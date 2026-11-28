@@ -1,0 +1,19 @@
+{
+  "slug": "fx-girl-scholarship",
+  "scheme_name": "Girl Student Scholarship Scheme",
+  "state": "Karnataka",
+  "level": "state",
+  "tags": [
+    "Scholarship",
+    "Girl"
+  ],
+  "description": "A scholarship for girl students in classes 9 to 12.",
+  "benefits_text": "Rs. 3,000 per year.",
+  "eligibility_text": "The scholarship is only for girl students. The student must be studying in Class 9 to Class 12. Priority will be given to students from SC and ST families.",
+  "application_process_text": "Apply online on the scheme's portal.",
+  "documents_text": "",
+  "faq_text": "",
+  "last_updated": "2024-03-28",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-girl-scholarship",
+  "parse_flags": []
+}

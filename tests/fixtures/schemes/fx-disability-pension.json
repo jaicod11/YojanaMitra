@@ -1,0 +1,19 @@
+{
+  "slug": "fx-disability-pension",
+  "scheme_name": "Disability Pension Scheme",
+  "state": null,
+  "level": "central",
+  "tags": [
+    "Disability",
+    "Pension"
+  ],
+  "description": "A monthly pension for persons with severe disabilities.",
+  "benefits_text": "Rs. 1,500 per month.",
+  "eligibility_text": "The applicant must be a person with disability. The applicant must have a disability of more than 80%. The applicant must be between 18 and 79 years of age.",
+  "application_process_text": "Apply online on the scheme's portal.",
+  "documents_text": "Disability certificate.Aadhar card.Address proof.",
+  "faq_text": "",
+  "last_updated": "2024-03-28",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-disability-pension",
+  "parse_flags": []
+}

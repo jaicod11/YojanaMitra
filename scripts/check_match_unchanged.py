@@ -1,0 +1,241 @@
+"""Check that POST /match's handler still answers as it did, on cached queries only.
+
+    python scripts/check_match_unchanged.py --save        # save a baseline
+    python scripts/check_match_unchanged.py               # compare with it
+    python scripts/check_match_unchanged.py --limit 20    # only the first 20 cached queries
+
+Runs app.main.match_schemes in-process on queries that already have an
+understand-v4.1 result in data/cache/understand.jsonl, and diffs each JSON
+response against the saved baseline, path by path.
+
+It can never spend LLM quota:
+- the repo-root .env is never loaded, so the process has no API keys;
+- understand._generate, the one route every LLM call in the app takes
+  (understand, explain and phrase_question), raises NotCached instead of
+  calling a provider, and so do understand._pools and the pool's
+  pool_generate. A query that would need any call, because its explanation
+  or its clarifying question isn't cached, is reported as refused. It is not
+  run, and it doesn't fall back to a template;
+- a query whose understanding isn't cached is refused before it runs.
+
+It never writes to data/cache: both cache files are copied to a temporary
+folder, the app reads the copies, and the script checks the copies are
+unchanged afterwards. Retrieval runs for real, so bge-m3 and the FAISS index
+are loaded, with the Hugging Face Hub offline (HF_HUB_OFFLINE=1).
+
+UNIT_GUARD is forced off unless --unit-guard is given. The baseline records
+which.
+
+The baseline holds the responses, and so what people typed into the cached
+queries. It is therefore written outside the repo by default
+(~/.cache/yojanamitra/match_baseline.json). Reports name a query by its gold
+id, or by its cache key when it is not a gold row, and never by its text.
+
+Exit status: 0 when every compared response is identical, 1 otherwise.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE_DIR = ROOT / "data" / "cache"
+GOLD_PATH = ROOT / "data" / "gold" / "gold_set.jsonl"
+DEFAULT_BASELINE = Path.home() / ".cache" / "yojanamitra" / "match_baseline.json"
+CACHE_FILES = ("understand.jsonl", "generate.jsonl")
+
+
+class NotCached(BaseException):
+    """Raised instead of an LLM call. A BaseException, so neither main.py nor
+    generate.py can catch it and quietly fall back to a template."""
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def git(*args):
+    try:
+        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+    except OSError:
+        return None
+
+
+def code_state():
+    head = git("log", "-1", "--format=%H")
+    dirty = git("diff", "--quiet", "HEAD", "--", "backend", "scripts")
+    return {"commit": head.stdout.strip() if head and head.returncode == 0 else None,
+            "backend_or_scripts_uncommitted": None if dirty is None else dirty.returncode == 1}
+
+
+def gold_labels():
+    """description -> gold id, for naming queries without printing them."""
+    labels = {}
+    for line in GOLD_PATH.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            labels[row["description"].strip()] = row["id"]
+    return labels
+
+
+def label_for(entry, labels):
+    text = entry["text"].strip()
+    if text in labels:
+        return labels[text]
+    for description, gold_id in labels.items():
+        if text.startswith(description + " "):
+            return f"{gold_id}+clarification"
+    return f"cache:{entry['key'][:12]}"
+
+
+def diff_paths(a, b, path=""):
+    """Every path at which two JSON values differ."""
+    if type(a) is not type(b):
+        return [path or "."]
+    if isinstance(a, dict):
+        out = []
+        for key in sorted(set(a) | set(b)):
+            sub = f"{path}.{key}" if path else key
+            out += diff_paths(a[key], b[key], sub) if key in a and key in b else [sub]
+        return out
+    if isinstance(a, list):
+        out = [p for i in range(min(len(a), len(b))) for p in diff_paths(a[i], b[i], f"{path}[{i}]")]
+        if len(a) != len(b):
+            out.append(f"{path} (length {len(a)} -> {len(b)})")
+        return out
+    return [] if a == b else [path or "."]
+
+
+_DOCUMENTS_PATH = re.compile(r"^results\[(\d+)\]\.documents(?:\[\d+\]| \(length .*\))?$")
+
+
+def run(args):
+    os.environ["UNIT_GUARD"] = "1" if args.unit_guard else "0"
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+    sys.path.insert(0, str(ROOT / "backend"))
+    import dotenv
+    dotenv.load_dotenv = lambda *a, **k: False          # no .env, so no API keys in this process
+
+    from app import generate, understand
+    from app import main as api
+    import label_categories as lc
+
+    def refuse(*_args, **_kwargs):
+        raise NotCached("this query needs an LLM call; refused")
+
+    understand._generate = refuse
+    understand._pools = refuse
+    lc.pool_generate = refuse
+
+    labels = gold_labels()
+    responses, refused = {}, []
+    with tempfile.TemporaryDirectory(prefix="ym-match-check-") as tmp:
+        tmp = Path(tmp)
+        originals = {}
+        for name in CACHE_FILES:
+            shutil.copy2(CACHE_DIR / name, tmp / name)
+            originals[name] = sha256(tmp / name)
+        understand.CACHE_PATH = tmp / "understand.jsonl"
+        generate.CACHE_PATH = tmp / "generate.jsonl"
+        understand._cache.cache_clear()
+        generate._cache.cache_clear()
+
+        cache = understand._cache()
+        entries = sorted((e for e in cache.values() if e.get("prompt_version") == understand.PROMPT_VERSION),
+                         key=lambda e: e["key"])
+        if args.limit:
+            entries = entries[:args.limit]
+        print(f"{len(entries)} cached {understand.PROMPT_VERSION} queries; UNIT_GUARD={os.environ['UNIT_GUARD']}")
+
+        for i, entry in enumerate(entries, 1):
+            label = label_for(entry, labels)
+            text, language = entry["text"], entry["language"]
+            if not 0 < len(text.strip()) <= api.MAX_QUERY_CHARS or language not in api.LANGUAGES \
+                    or understand.cache_key(text.strip(), language) not in cache:
+                refused.append(label)
+                continue
+            try:
+                response = api.match_schemes(api.MatchRequest(query=text, language=language))
+            except NotCached:
+                refused.append(label)
+                continue
+            responses[entry["key"]] = {"label": label, "response": json.loads(response.model_dump_json())}
+            if i % 20 == 0:
+                print(f"  {i}/{len(entries)}")
+
+        changed = [name for name in CACHE_FILES if sha256(tmp / name) != originals[name]]
+        if changed:
+            sys.exit(f"error: the cache copies changed during the run ({changed}); something called a provider")
+    print(f"answered from cache: {len(responses)}; refused (would need an LLM call): {len(refused)}")
+    return responses, refused
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--save", action="store_true", help="write the baseline instead of comparing with it")
+    ap.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE)
+    ap.add_argument("--limit", type=int, help="only the first N cached queries (by cache key)")
+    ap.add_argument("--unit-guard", action="store_true", help="run with UNIT_GUARD=1 (default: forced off)")
+    args = ap.parse_args()
+
+    responses, refused = run(args)
+    state = {"saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **code_state(),
+             "unit_guard": args.unit_guard, "refused": sorted(refused)}
+
+    if args.save:
+        args.baseline.parent.mkdir(parents=True, exist_ok=True)
+        args.baseline.write_text(json.dumps({**state, "responses": responses}, ensure_ascii=False, indent=1),
+                                 encoding="utf-8")
+        print(f"saved {len(responses)} responses to {args.baseline}")
+        return
+
+    if not args.baseline.exists():
+        sys.exit(f"error: no baseline at {args.baseline}; run with --save first")
+    baseline = json.loads(args.baseline.read_text(encoding="utf-8"))
+    print(f"baseline: {baseline['saved_at']}, commit {str(baseline['commit'])[:8]}, "
+          f"uncommitted backend/scripts changes: {baseline['backend_or_scripts_uncommitted']}, "
+          f"UNIT_GUARD {'on' if baseline['unit_guard'] else 'off'}")
+    if baseline["unit_guard"] != args.unit_guard:
+        print("note: the baseline was saved with UNIT_GUARD "
+              f"{'on' if baseline['unit_guard'] else 'off'}; differences are expected")
+
+    old = baseline["responses"]
+    only_old = sorted(old[k]["label"] for k in set(old) - set(responses))
+    only_new = sorted(responses[k]["label"] for k in set(responses) - set(old))
+    identical, documents_only, other = [], [], []
+    for key in sorted(set(old) & set(responses), key=lambda k: old[k]["label"]):
+        paths = diff_paths(old[key]["response"], responses[key]["response"])
+        if not paths:
+            identical.append(key)
+        elif all(_DOCUMENTS_PATH.match(p) for p in paths):
+            documents_only.append(key)
+        else:
+            other.append((key, paths))
+
+    print(f"\ncompared {len(set(old) & set(responses))}: identical {len(identical)}, "
+          f"documents lists only {len(documents_only)}, other differences {len(other)}")
+    if only_old or only_new:
+        print(f"in the baseline but not answered now: {only_old}\nanswered now but not in the baseline: {only_new}")
+    for key in documents_only:
+        print(f"\n{old[key]['label']}: documents lists changed")
+        before, after = old[key]["response"]["results"], responses[key]["response"]["results"]
+        for b, a in zip(before, after):
+            if b["documents"] != a["documents"]:
+                print(f"  {b['slug']} ({len(b['documents'])} -> {len(a['documents'])} items), the items that differ:")
+                print(f"    before {[x for x in b['documents'] if x not in a['documents']]}")
+                print(f"    after  {[x for x in a['documents'] if x not in b['documents']]}")
+    for key, paths in other:
+        print(f"\n{old[key]['label']}: {len(paths)} differing paths, e.g. {paths[:8]}")
+    sys.exit(0 if not (documents_only or other or only_old or only_new) else 1)
+
+
+if __name__ == "__main__":
+    main()

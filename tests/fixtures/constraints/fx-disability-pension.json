@@ -1,0 +1,51 @@
+{
+  "slug": "fx-disability-pension",
+  "constraints": {
+    "age": {
+      "min": 18,
+      "max": 79
+    },
+    "income": {
+      "max_annual_inr": null,
+      "basis": null
+    },
+    "gender": null,
+    "category": [
+      "PwD"
+    ],
+    "occupation": null,
+    "land": {
+      "max_acres": null,
+      "min_acres": null
+    },
+    "education": {
+      "stage": null,
+      "min_class": null,
+      "max_class": null
+    },
+    "state": null,
+    "residence": null,
+    "marital_status": null,
+    "family": {
+      "requires_dependent": null,
+      "notes": null
+    },
+    "citizen_of_india": null,
+    "bpl_household": null,
+    "requires_bocw_registration": null,
+    "not_availing_other_scheme": null,
+    "residual_conditions": [
+      "The applicant must have a disability of more than 80%."
+    ]
+  },
+  "provenance": {
+    "category": "The applicant must be a person with disability.",
+    "age": "The applicant must be between 18 and 79 years of age."
+  },
+  "parse_flags": [],
+  "eligibility_text_chars": 156,
+  "provider": "fixture",
+  "model": "fixture",
+  "timestamp": "2026-11-28T00:00:00+00:00",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-disability-pension"
+}

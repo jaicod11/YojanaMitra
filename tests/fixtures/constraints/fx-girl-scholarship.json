@@ -1,0 +1,51 @@
+{
+  "slug": "fx-girl-scholarship",
+  "constraints": {
+    "age": {
+      "min": null,
+      "max": null
+    },
+    "income": {
+      "max_annual_inr": null,
+      "basis": null
+    },
+    "gender": "female",
+    "category": [
+      "SC",
+      "ST"
+    ],
+    "occupation": null,
+    "land": {
+      "max_acres": null,
+      "min_acres": null
+    },
+    "education": {
+      "stage": null,
+      "min_class": 9,
+      "max_class": 12
+    },
+    "state": null,
+    "residence": null,
+    "marital_status": null,
+    "family": {
+      "requires_dependent": null,
+      "notes": null
+    },
+    "citizen_of_india": null,
+    "bpl_household": null,
+    "requires_bocw_registration": null,
+    "not_availing_other_scheme": null,
+    "residual_conditions": []
+  },
+  "provenance": {
+    "gender": "The scholarship is only for girl students.",
+    "education": "The student must be studying in Class 9 to Class 12.",
+    "category": "Priority will be given to students from SC and ST families."
+  },
+  "parse_flags": [],
+  "eligibility_text_chars": 155,
+  "provider": "fixture",
+  "model": "fixture",
+  "timestamp": "2026-11-28T00:00:00+00:00",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-girl-scholarship"
+}

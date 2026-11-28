@@ -1,0 +1,52 @@
+{
+  "slug": "fx-old-age-pension",
+  "constraints": {
+    "age": {
+      "min": 60,
+      "max": null
+    },
+    "income": {
+      "max_annual_inr": 100000,
+      "basis": "family"
+    },
+    "gender": null,
+    "category": null,
+    "occupation": null,
+    "land": {
+      "max_acres": null,
+      "min_acres": null
+    },
+    "education": {
+      "stage": null,
+      "min_class": null,
+      "max_class": null
+    },
+    "state": null,
+    "residence": null,
+    "marital_status": null,
+    "family": {
+      "requires_dependent": null,
+      "notes": null
+    },
+    "citizen_of_india": true,
+    "bpl_household": true,
+    "requires_bocw_registration": null,
+    "not_availing_other_scheme": true,
+    "residual_conditions": [
+      "Pension is credited to the applicant's bank account every month."
+    ]
+  },
+  "provenance": {
+    "age": "The applicant must be 60 years of age or above.",
+    "income": "The annual family income must not exceed Rs. 1,00,000.",
+    "bpl_household": "The applicant must belong to a Below Poverty Line household.",
+    "citizen_of_india": "The applicant must be a citizen of India.",
+    "not_availing_other_scheme": "The applicant must not be receiving any other pension."
+  },
+  "parse_flags": [],
+  "eligibility_text_chars": 325,
+  "provider": "fixture",
+  "model": "fixture",
+  "timestamp": "2026-11-28T00:00:00+00:00",
+  "source_url": "https://www.myscheme.gov.in/schemes/fx-old-age-pension"
+}
