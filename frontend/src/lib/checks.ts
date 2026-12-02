@@ -24,10 +24,33 @@ const CHECK_LABELS: Record<string, string> = {
   registered_construction_worker: "Registered with a construction workers' board",
   occupation: "Work",
   not_availing_other_scheme: "Not already getting a similar benefit",
+  // The row the API adds when a scheme needs checking but none of the
+  // conditions above says why (main.status_check). Always "Couldn't check".
+  no_checkable_rules: "This scheme's rules couldn't be checked automatically",
+  nothing_about_you: "Nothing about you could be checked automatically",
+  registration_gate: "This scheme's own conditions, beyond board registration",
+  other_condition: "Something you said may bear on a condition we couldn't check",
+  stricter_limit: "A stricter limit in the scheme's own text",
 };
 
 export function checkLabel(field: string): string {
   return CHECK_LABELS[field] ?? field.replaceAll("_", " ");
+}
+
+/** Rows that say why a scheme needs checking rather than check one thing
+ * about the person. With no value, they have no "You said:" line; with no
+ * rule text, no line about it either. */
+const NO_VALUE_FIELDS = new Set(["no_checkable_rules", "nothing_about_you", "registration_gate"]);
+const STATUS_FIELDS = new Set([...NO_VALUE_FIELDS, "other_condition", "stricter_limit"]);
+
+/** false for a row that is about the scheme, not something the person said. */
+export function asksAboutYou(field: string): boolean {
+  return !NO_VALUE_FIELDS.has(field);
+}
+
+/** true for the row the API adds to say why a scheme needs checking. */
+export function isStatusRow(field: string): boolean {
+  return STATUS_FIELDS.has(field);
 }
 
 function plural(n: number, one: string, many: string): string {

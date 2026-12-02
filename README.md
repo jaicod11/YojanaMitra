@@ -252,6 +252,27 @@ It returns up to 10 schemes, each with:
     scheme's eligibility text.
   - **`decisive`** is false for a condition that can't decide the status on
     its own.
+  - **Why it needs checking:** a `needs_checking` scheme always has a
+    decisive check that didn't pass, and a `not_eligible` one a fail. When
+    none of its conditions says why it needs checking, one more row comes
+    last, with `outcome` `"unknown"` and `decisive` true. Its `field` names
+    the reason:
+    - `no_checkable_rules`: the scheme has no constraint record, or its
+      extraction failed, so nothing was checked;
+    - `nothing_about_you`: only the state passed;
+    - `registration_gate`: board registration is the only check about the
+      person, and the scheme has conditions of its own. `rule_text` quotes
+      one of them;
+    - `other_condition`: something the person said bears on a condition
+      that isn't checked. Either the matcher's residual-touch rule found it
+      (the closest pair), or `explain()` paired them. `your_value` is their
+      words and `rule_text` the condition;
+    - `stricter_limit`: the scheme's text states a stricter limit than the
+      one checked, and the person's answer doesn't meet it. `your_value` is
+      their answer (e.g. `"age: 60"`) and `rule_text` that clause.
+
+    `rule_verbatim` comes from the same word-for-word test as every other
+    check.
   - **Display only:** checks are built after the status is set, and nothing
     reads them.
 
@@ -259,7 +280,9 @@ It returns up to 10 schemes, each with:
   a word ("Passed", "Doesn't match" or "Couldn't check"), the field in plain
   words, "You said: …", and the rule quoted. A rule that isn't word for word
   gets the usual "verify on the official page" note, and a check that can't
-  decide the result alone is shown smaller and says so.
+  decide the result alone is shown smaller and says so. A row about the
+  scheme rather than the person (`no_checkable_rules`, `nothing_about_you`,
+  `registration_gate`) has no "You said" line.
 
 It also returns `profile_confidence`, one entry per understood field:
 - `field`, `value` and `confidence`;
@@ -712,9 +735,22 @@ cd frontend && npm run typecheck     # tsc --noEmit
   - a check with no rule text, and one that can't decide the status alone;
   - every other field identical with and without checks;
   - a rule the matcher joined from several spans, checked part by part;
+  - the row that says why a scheme needs checking, through the API on
+    fixture schemes for each path: no constraint record and a failed
+    extraction, only the state passing, board registration only, a fact
+    close to an unchecked condition (and the closest of two), an
+    `explain()` pair, and a stricter limit on age and on disability. Also:
+    no row where a condition already says why or the scheme is eligible,
+    and the row comes last and changes nothing else;
+  - the invariant, on every `/match` response any test builds: each
+    `needs_checking` result has a decisive check that didn't pass, and each
+    `not_eligible` result a fail. `tests/conftest.py` checks it. A test
+    whose stubbed matcher returns results the real one never would opts out
+    with `@pytest.mark.synthetic_matches`;
   - in the frontend: the adapter (order, older servers, unknown outcomes
     dropped), and each row's icon and word, label, "You said", quote and
-    flags.
+    flags. Also the why-row's labels, a row about the scheme having no
+    "You said" line, and the offline mock keeping the invariant.
 - **The unit guard:**
   - each rule, in English, Hindi and Telugu;
   - that it works on a copy;
@@ -736,6 +772,9 @@ read-only scripts check changes against it. None makes an LLM call:
   - `--allow` and `--allow-file` name the exact JSON paths a change is
     expected to touch, with no wildcards. It lists every allowed difference
     it sees, and exits 1 on anything else.
+  - It checks every answer's checks against its status, with the same
+    invariant as the tests. It lists each result that breaks it, by query,
+    index, status and scheme, and then exits 1 (`--save` only lists them).
   - The baseline is kept outside the repo, in
     `~/.cache/yojanamitra/match_baseline.json`, because it holds what people
     typed.

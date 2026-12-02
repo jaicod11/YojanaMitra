@@ -126,4 +126,26 @@ describe("toMatchResponse: checks", () => {
     const response = toMatchResponse(MOCK_RESPONSE);
     expect(response.results.every((scheme) => scheme.checks.length > 0)).toBe(true);
   });
+
+  it("keeps the row that says why a scheme needs checking, as sent", () => {
+    const why: ApiCheck = {
+      field: "stricter_limit",
+      outcome: "unknown",
+      your_value: "age: 60",
+      rule_text: "Applicants must be between 18 and 59 years of age at the time of enrolment.",
+      rule_verbatim: true,
+      decisive: true,
+    };
+    const scheme = first(apiScheme({ status: "needs_checking", checks: [CHECKS[1]!, why] }));
+    expect(scheme.checks).toEqual([CHECKS[1], why]);
+  });
+
+  it("the offline mock never shows a status its own checks contradict", () => {
+    for (const scheme of toMatchResponse(MOCK_RESPONSE).results) {
+      if (scheme.status === "needs_checking")
+        expect(scheme.checks.some((c) => c.decisive && c.outcome !== "pass")).toBe(true);
+      if (scheme.status === "not_eligible")
+        expect(scheme.checks.some((c) => c.outcome === "fail")).toBe(true);
+    }
+  });
 });

@@ -41,6 +41,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
+import pydantic
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -359,3 +360,43 @@ def make_profile():
         profile.update(fields)
         return profile
     return make
+
+
+# -- the checks invariant --------------------------------------------------------
+
+INVARIANT_SEEN = {"responses": 0, "results": 0}
+
+
+@pytest.fixture(autouse=True)
+def checks_invariant(request, monkeypatch):
+    """Every /match response any test produces: each needs_checking result has
+    a decisive check that didn't pass, and each not_eligible result a failed
+    one (main.status_unexplained), so no card shows a status its own "How we
+    checked this" contradicts. Recorded as main builds the response and
+    failed at teardown, so a test can't miss it. A test whose stubbed matcher
+    returns results the real one never would opts out with
+    @pytest.mark.synthetic_matches."""
+    if request.node.get_closest_marker("synthetic_matches"):
+        yield
+        return
+    broken = []
+
+    class Checked(main.MatchResponse):
+        @pydantic.model_validator(mode="after")
+        def _checks_explain_each_status(self):
+            INVARIANT_SEEN["responses"] += 1
+            for i, r in enumerate(self.results):
+                INVARIANT_SEEN["results"] += 1
+                if why := main.status_unexplained(r.status, [c.model_dump() for c in r.checks]):
+                    broken.append(f"results[{i}] {r.slug}: {why}")
+            return self
+
+    monkeypatch.setattr(main, "MatchResponse", Checked)
+    yield
+    assert not broken, f"the checks contradict the status: {broken}"
+
+
+def pytest_terminal_summary(terminalreporter):
+    if INVARIANT_SEEN["responses"]:
+        terminalreporter.write_line(f"checks invariant checked on {INVARIANT_SEEN['results']} results in "
+                                    f"{INVARIANT_SEEN['responses']} /match responses")

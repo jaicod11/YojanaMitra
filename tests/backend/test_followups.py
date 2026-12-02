@@ -15,6 +15,10 @@ from app.corrections import CORRECTED_EVIDENCE
 from app.main import MatchRequest, match_schemes
 from app.understand import PROFILE_KEYS
 
+# The stubbed match() returns needs_checking results with no conditions, which
+# the real matcher never does, so conftest's checks invariant doesn't apply.
+pytestmark = pytest.mark.synthetic_matches
+
 
 class Pipeline:
     """The stubs, and what each one was given."""

@@ -1,6 +1,6 @@
 import { CircleCheck, CircleQuestionMark, CircleX } from "lucide-react";
 
-import { OUTCOME_WORDS, checkLabel, checkValueText } from "@/lib/checks";
+import { OUTCOME_WORDS, asksAboutYou, checkLabel, checkValueText, isStatusRow } from "@/lib/checks";
 import type { Check, CheckOutcome } from "@/lib/scheme-matches";
 
 /** Icon and colour per outcome. Each icon has its own shape and always sits
@@ -16,7 +16,9 @@ export const NO_RULE_TEXT = "From the scheme's details; its text has no sentence
 export const NOT_DECISIVE_NOTE = "This alone doesn't decide the result.";
 
 /** "How we checked this": one row per condition the matcher checked, in the
- * order given (fails, then passes, then unknowns). Display only. */
+ * order given (fails, then passes, then unknowns), and last, when a scheme
+ * needs checking but none of those says why, the API's row that does.
+ * Display only. */
 export function CheckList({ checks }: { checks: readonly Check[] }) {
   return (
     <ul className="space-y-4">
@@ -42,7 +44,9 @@ function CheckRow({ check }: { check: Check }) {
           <span aria-hidden="true"> · </span>
           <span className={check.decisive ? "font-medium" : ""}>{checkLabel(check.field)}</span>
         </p>
-        <p className="text-muted-foreground">{said ? `You said: ${said}` : "You didn't say."}</p>
+        {(said || asksAboutYou(check.field)) && (
+          <p className="text-muted-foreground">{said ? `You said: ${said}` : "You didn't say."}</p>
+        )}
         {check.rule_text ? (
           <p className="text-muted-foreground">
             <span className="sr-only">The scheme's rule: </span>“{check.rule_text}”
@@ -51,7 +55,7 @@ function CheckRow({ check }: { check: Check }) {
             )}
           </p>
         ) : (
-          <p className="text-muted-foreground">{NO_RULE_TEXT}</p>
+          !isStatusRow(check.field) && <p className="text-muted-foreground">{NO_RULE_TEXT}</p>
         )}
         {!check.decisive && <p className="text-xs text-muted-foreground">{NOT_DECISIVE_NOTE}</p>}
       </div>

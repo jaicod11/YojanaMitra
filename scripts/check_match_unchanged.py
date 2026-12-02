@@ -38,8 +38,14 @@ seen is listed, with its query, path and kind (added, removed or changed),
 and so is every unexpected one. Values are never printed, because they can
 quote what the person typed.
 
+It also checks every answer's "How we checked this" against its status
+(app.main.status_unexplained): a not_eligible result needs a fail row, and a
+needs_checking result a decisive row that didn't pass. Each result that
+breaks this is listed by query, index, status and scheme slug.
+
 Exit status: 0 when every difference is at an allowed path (or there is
-none), 1 otherwise.
+none) and no result breaks the checks invariant, 1 otherwise. --save always
+saves, and lists such results without failing.
 """
 import argparse
 import hashlib
@@ -201,7 +207,19 @@ def run(args):
         if changed:
             sys.exit(f"error: the cache copies changed during the run ({changed}); something called a provider")
     print(f"answered from cache: {len(responses)}; refused (would need an LLM call): {len(refused)}")
-    return responses, refused
+    broken = sorted((r["label"], i, res["status"], res["slug"])
+                    for r in responses.values() for i, res in enumerate(r["response"]["results"])
+                    if api.status_unexplained(res["status"], res.get("checks", [])))
+    return responses, refused, broken
+
+
+def report_broken(responses, broken):
+    """Lists the results whose checks contradict their status."""
+    total = sum(len(r["response"]["results"]) for r in responses.values())
+    print(f"\nchecks invariant: {total} results; {len(broken)} contradict their status"
+          f" (in {len({b[0] for b in broken})} queries)")
+    for label, i, status, slug in broken:
+        print(f"  {label:26s} results[{i}] {status:15s} {slug}")
 
 
 def main():
@@ -217,7 +235,8 @@ def main():
     args = ap.parse_args()
     allowed = allowed_paths(args)
 
-    responses, refused = run(args)
+    responses, refused, broken = run(args)
+    report_broken(responses, broken)
     state = {"saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **code_state(),
              "unit_guard": args.unit_guard, "refused": sorted(refused)}
 
@@ -263,7 +282,7 @@ def main():
     print(f"\nevery unexpected difference ({len(unexpected)}):")
     for label, path, kind in unexpected:
         print(f"  {label:26s} {kind:8s} {path}")
-    sys.exit(0 if not (unexpected or only_old or only_new) else 1)
+    sys.exit(0 if not (unexpected or only_old or only_new or broken) else 1)
 
 
 if __name__ == "__main__":

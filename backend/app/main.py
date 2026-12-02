@@ -42,8 +42,12 @@ Everything this module adds sits outside the frozen components
   matched on
 - checks: each typed condition the matcher checked (fails, then passes,
   then unknowns) with the person's value and the scheme's own rule text,
-  flagged rule_verbatim like the other verbatim flags. Display only: built
-  after the status, read by nothing (see scheme_checks)
+  flagged rule_verbatim like the other verbatim flags. A needs_checking
+  scheme that no typed condition explains gets one more decisive "unknown"
+  row naming why (no_checkable_rules, nothing_about_you, registration_gate,
+  other_condition or stricter_limit), so a card never shows "needs checking"
+  over rows that all passed. Display only: built after the status, read by
+  nothing (see scheme_checks and status_check)
 - results beyond the five explain() covers get generate.py's code-written
   template, so every result has a reason (app/postprocess.collect)
 - caveats_verbatim / unverified_verbatim flag, entry by entry, whether a
@@ -99,7 +103,7 @@ from app import matcher as matcher_module
 from app import unit_guard
 from app.understand import _norm as normalise_span
 from app.generate import explain
-from app.postprocess import collect, finalize, is_grounded
+from app.postprocess import caveats_for, collect, finalize, is_grounded
 from app.matcher import match, select_clarifying_field
 from app.retrieval import default_retriever
 from app.understand import PROFILE_KEYS, UnderstandError, phrase_question, provider_status, understand
@@ -317,6 +321,71 @@ def scheme_checks(conditions, scheme_text):
     return sorted(checks, key=lambda check: CHECK_ORDER[check.outcome])
 
 
+def status_check(entry, profile, confidence, scheme_text):
+    """The row that says why a scheme needs checking when none of its typed
+    conditions does, or None. Without it the card would show "needs checking"
+    over rows that all say "Passed". One row, for the path that set the
+    status:
+
+    - no_checkable_rules: the scheme has no constraint record, or its
+      extraction failed, so the matcher checked nothing
+    - nothing_about_you: no decisive pass but the state (person_level_pass)
+    - registration_gate: board registration is the only check about the
+      person, and the scheme has conditions of its own (bocw_gate); rule_text
+      is the first of them listed in caveats, else the first
+    - other_condition: something the person said bears on a condition that
+      isn't checked: the matcher's residual_touch (its closest pair), or
+      explain()'s relevant_unverified (its first pair)
+    - stricter_limit: an unchecked condition states a stricter bound than a
+      passed check and the person's answers don't settle it (finalize's
+      downgrade; caveats_for recomputes its trigger from the same inputs)
+
+    Outcome "unknown", decisive. your_value is what the person said, as
+    generate.py words a fact (e.g. "annual income ₹1,50,000"), or None.
+    Display only: read after the status is set, and it changes nothing."""
+    m = entry["match"]
+    if entry["status"] != "needs_checking" or any(
+            c.get("decisive", True) is not False and c["result"] != "pass" for c in m.get("conditions") or []):
+        return None
+    field, said, rule = None, None, None
+    if m["status"] == "needs_checking":
+        if m.get("note"):                            # set only when there is no record to check
+            field = "no_checkable_rules"
+        elif m["reason"] == matcher_module.NOTHING_ABOUT_YOU:
+            field = "nothing_about_you"
+        elif m["reason"] == matcher_module.GATE_ONLY_REASON:
+            own = m.get("own_conditions") or []
+            field, rule = "registration_gate", next((x for x in own if x in entry["caveats"]), own[0] if own else None)
+        elif m.get("residual_touches"):
+            touch = max(m["residual_touches"], key=lambda t: t["similarity"])
+            field, said, rule = "other_condition", touch["other_fact"], touch["residual"]
+    elif m["status"] == "eligible":
+        explanation = entry.get("explanation") or {}
+        if explanation.get("status") == "needs_checking" and explanation.get("relevant_unverified"):
+            pair = explanation["relevant_unverified"][0]
+            field, said, rule = "other_condition", pair["fact"], pair["condition"]
+        elif trigger := caveats_for(m, profile, confidence)[1]:
+            value = profile.get(trigger["key"])
+            field, rule = "stricter_limit", trigger["residual"]
+            said = None if value is None else generate._fact_value(trigger["key"], value)
+    if field is None:
+        return None                                  # an unknown path: check_match_unchanged reports it
+    text, verbatim = rule_quote(rule, scheme_text)
+    return Check(field=field, outcome="unknown", your_value=said, rule_text=text, rule_verbatim=verbatim)
+
+
+def status_unexplained(status, checks):
+    """What a result's checks fail to show about its status, or None: every
+    not_eligible result needs a "Doesn't match" row, and every needs_checking
+    result a decisive row that didn't pass. checks are dicts, as in the JSON
+    response. Read by the tests and scripts/check_match_unchanged.py."""
+    if status == "not_eligible" and not any(c["outcome"] == "fail" for c in checks):
+        return "not_eligible with no fail row"
+    if status == "needs_checking" and not any(c["decisive"] and c["outcome"] != "pass" for c in checks):
+        return "needs_checking with no decisive row that didn't pass"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Request and response
 # ---------------------------------------------------------------------------
@@ -397,16 +466,20 @@ class Check(BaseModel):
     # The matcher's condition name: age, income, land, education_class,
     # education_stage, gender, category, residence, marital_status, state,
     # bpl_household, registered_construction_worker, occupation,
-    # not_availing_other_scheme.
+    # not_availing_other_scheme. Or, for the one row status_check adds to a
+    # needs_checking scheme no typed condition explains: no_checkable_rules,
+    # nothing_about_you, registration_gate, other_condition, stricter_limit.
     field: str
     outcome: Literal["pass", "fail", "unknown"]
     # The profile value the matcher compared; null when not given. For
     # category, an object of whichever of caste_category, is_minority and
-    # disability_percent are known.
+    # disability_percent are known. In a status_check row, the person's fact
+    # as text, or null.
     your_value: Any = None
     # The scheme's own words for this rule (the constraint record's
     # provenance); null when the record has none (mostly the state check,
-    # which comes from the scheme's level and state).
+    # which comes from the scheme's level and state). In a status_check row,
+    # the unchecked condition that caused it, when there is one.
     rule_text: str | None = None
     rule_verbatim: bool = False
     # False for a condition that can't decide the status on its own.
@@ -559,6 +632,9 @@ def match_schemes(request: MatchRequest):
         m, record = entry["match"], scheme_record(entry["match"]["slug"])
         scheme_text = [record.get("eligibility_text") or ""]
         unverified = [x for x in m["unverified_conditions"] if x != DEPENDENT_NOTE]
+        checks = scheme_checks(m.get("conditions") or [], scheme_text)
+        if row := status_check(entry, profile, u["confidence"], scheme_text):
+            checks.append(row)                       # last, after every typed condition
         results.append(Result(
             slug=m["slug"], scheme_name=m["scheme_name"] or record.get("scheme_name"), level=m["level"],
             status=entry["status"], reason=entry["reason"],
@@ -571,7 +647,7 @@ def match_schemes(request: MatchRequest):
             documents=split_documents(record.get("documents_text")),
             apply_url=record.get("source_url"), last_updated=record.get("last_updated"),
             source_url=record.get("source_url"),
-            checks=scheme_checks(m.get("conditions") or [], scheme_text),
+            checks=checks,
         ))
 
     return MatchResponse(

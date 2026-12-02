@@ -112,6 +112,74 @@ describe("CheckList", () => {
   });
 });
 
+// The row the API adds last when a scheme needs checking but no condition
+// above says why: "Couldn't check", decisive.
+function statusRow(field: string, your_value: string | null, rule_text: string | null): Check {
+  return { field, outcome: "unknown", your_value, rule_text, rule_verbatim: true, decisive: true };
+}
+
+describe("the row that says why a scheme needs checking", () => {
+  it("says what you said and quotes the condition it bears on", () => {
+    const rule = "The farmer should have a bank account in their name.";
+    render(
+      <CheckList
+        checks={[
+          { ...CHECKS[1]!, rule_verbatim: true },
+          statusRow("other_condition", "The bank account is in my wife's name.", rule),
+        ]}
+      />,
+    );
+    const row = rows()[1]!;
+    expect(row.textContent).toMatch(
+      /^Couldn't check · Something you said may bear on a condition we couldn't check/,
+    );
+    expect(within(row).getByText("You said: The bank account is in my wife's name.")).toBeTruthy();
+    expect(row.textContent).toContain(`“${rule}”`);
+    expect(row.getAttribute("data-decisive")).toBe("true");
+    expect(row.textContent).not.toContain(NOT_DECISIVE_NOTE);
+  });
+
+  it("a stricter limit you didn't give a value for still says so", () => {
+    render(
+      <CheckList checks={[statusRow("stricter_limit", null, "Applicants must be 18 to 59.")]} />,
+    );
+    expect(within(rows()[0]!).getByText("You didn't say.")).toBeTruthy();
+    expect(rows()[0]!.textContent).toContain("A stricter limit in the scheme's own text");
+  });
+
+  it("a row about the scheme, not about you, has no 'You said' line and no rule-text note", () => {
+    render(
+      <CheckList
+        checks={[
+          statusRow("nothing_about_you", null, null),
+          statusRow("no_checkable_rules", null, null),
+          statusRow(
+            "registration_gate",
+            null,
+            "The worker must have been registered for one year.",
+          ),
+        ]}
+      />,
+    );
+    const [nothing, unreadable, gate] = rows();
+    expect(nothing!.textContent).toBe(
+      "Couldn't check · Nothing about you could be checked automatically",
+    );
+    expect(unreadable!.textContent).toBe(
+      "Couldn't check · This scheme's rules couldn't be checked automatically",
+    );
+    expect(gate!.textContent).toBe(
+      "Couldn't check · This scheme's own conditions, beyond board registration" +
+        "The scheme's rule: “The worker must have been registered for one year.”",
+    );
+  });
+
+  it("an ordinary check with no rule text still says where it came from", () => {
+    render(<CheckList checks={[CHECKS[2]!]} />);
+    expect(within(rows()[0]!).getByText(NO_RULE_TEXT)).toBeTruthy();
+  });
+});
+
 describe("check labels and values", () => {
   it("labels every condition the matcher checks in plain language", () => {
     for (const field of [
@@ -129,6 +197,11 @@ describe("check labels and values", () => {
       "registered_construction_worker",
       "occupation",
       "not_availing_other_scheme",
+      "no_checkable_rules",
+      "nothing_about_you",
+      "registration_gate",
+      "other_condition",
+      "stricter_limit",
     ]) {
       expect(checkLabel(field)).not.toContain("_");
     }

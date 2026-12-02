@@ -75,6 +75,8 @@ Since then:
   only through answers.
 - **#19:** each card's checks, "How we checked this". Display only; it
   cannot change a status.
+- **#20:** the row that says why a card needs checking when none of its
+  checks does. Display only; it cannot change a status.
 
 ## Summary
 
@@ -95,6 +97,7 @@ Since then:
 | 13 | Automated tests and CI | **No:** tests and CI only, with no application code changed | The suite itself; a SHA-256 manifest of `data/index`, `data/interim` and `data/gold`, unchanged; `git diff` shows no change under `backend/` or `scripts/` |
 | 14 | Unit guard (`app/unit_guard.py`) | **Only when on.** Drop-only, behind `UNIT_GUARD`, default off. When on, it can move a status to needs_checking, never to eligible or not_eligible | Corpus scan of all 220 cached understandings: 0 drops; a property test over 1,500 generated profiles; `/match` on 98 cached queries, flag off and on, identical apart from #15 |
 | 15 | `split_documents` keeps a number that belongs to a document name | **No:** display only | Corpus scan of 2,062 documents lists: 4 change, 0 lose an item; `/match` on 98 cached queries: 5 responses differ, in their documents lists only |
+| 20 | The why-row: a needs_checking scheme that no typed condition explains gets one more decisive "Couldn't check" row naming the path that set the status (`no_checkable_rules`, `nothing_about_you`, `registration_gate`, `other_condition`, `stricter_limit`); the invariant that every needs_checking card has a decisive non-pass row and every not_eligible card a fail | **No: display only.** Built after the status is set, from data the pipeline already has, which it only reads; nothing reads it | API tests for each path on fixture schemes; the invariant checked on every `/match` response the tests build; `/match` on 101 cached queries, flag off and on, against baselines saved from `c1a6b4a` before the change: only rows appended to `results[i].checks`, on exactly the 62 results that broke the invariant, and none breaks it now |
 | 19 | Each card's checks (`Result.checks`, "How we checked this"): every typed condition the matcher evaluated, with the person's value and the scheme's own rule text | **No: display only.** Built after the status is set, from conditions that are only read; nothing reads it | API tests with the real matcher on fixture schemes (order, values, rule text, with and without checks identical); `/match` on 101 cached queries, flag off and on, against baselines saved from `ee257c2` before the change: only `results[i].checks` added |
 | 18 | Whose income, and the next field: the income question offers family and own-income choices whose words the matcher reads; a confirming reply adds its words to the evidence; an asked field that still blocks makes way for the next | **Only through answers:** a reply that states its basis can now decide an income cap, and more questions can be asked (still at most 3) | The choices' words run through the real basis reader in en, hi and te; the real matcher on a family and an individual cap; next-field tests with match stubbed; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: identical |
 | 17 | Follow-up questions (`app/answers.py`): up to 3 rounds, never the same field twice; a one-number reply is read as its field | **Yes:** more facts reach the matcher. Parsed replies enter as corrections (high confidence, the reply as evidence), and other replies go back into the description for understand() | Parser tests on every listed format and the refusals; round logic with understand, match and explain stubbed; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: only the new `clarifying_field` key differs |
@@ -1196,10 +1199,156 @@ against which code, and where the scored run's understand outputs came from.
   - **A downgraded card can show only passes.** When post-processing moves
     an eligible scheme to needs checking (a stricter bound in its own text,
     #5), every typed check may still say "Passed". The reason and
-    "Conditions to check" say why.
+    "Conditions to check" say why. **Resolved by #20,** which also found
+    five other paths that do the same.
   - **"You said" shows what the matcher read,** including a value it didn't
     use (low confidence makes the check "Couldn't check").
   - **Labels are English,** like the rest of the page's own text.
+- **Measuring it:** nothing to measure on the gold set: no status changes.
+  No evaluation was run.
+
+## 20. Why a card needs checking: one more row in "How we checked this"
+
+- **The problem:** a scheme could show "needs checking" while every row
+  under "How we checked this" (#19) said "Passed", or while it had no rows
+  at all. The person saw a contradiction.
+- **Every path to needs_checking with no decisive "Couldn't check" row**
+  (read from the code on 2026-12-02; a decisive unknown condition always
+  has its own row):
+  1. **No constraint record, or a failed extraction** (`matcher.py`
+     `evaluate_scheme`, the early return): nothing is checked, so there are
+     no rows at all.
+  2. **`person_level_pass`** (matcher): no decisive pass but the state;
+     reason `NOTHING_ABOUT_YOU`.
+  3. **`bocw_gate`** (matcher): the only checks about the person that pass
+     are board-registration gates, and the scheme has residual conditions;
+     reason `GATE_ONLY_REASON`, `own_conditions` = those residuals.
+  4. **`residual_touch`** (matcher): one of the person's other facts is
+     within similarity 0.48 of a residual condition of an eligible scheme.
+  5. **`explain()`'s `relevant_unverified`** (`generate.py`, through
+     `postprocess.collect`): the model pairs a fact with an unchecked
+     condition of an eligible scheme, and its validated status is
+     needs_checking. Not in the request's list.
+  6. **The stricter-bound downgrade** (`postprocess.finalize`, rules c and
+     d, #5): an unchecked condition states a stricter bound than a passed
+     check, and the person's answer doesn't meet it or isn't confident.
+
+  Nothing else produces needs_checking: `finalize()` only downgrades
+  eligible, the unit guard and corrections run before the matcher, and
+  `explain()` keeps the matcher's status otherwise. **not_eligible** comes
+  only from a decisive fail in the matcher (`finalize()` never produces it,
+  and `explain()`'s status for it is the matcher's), so a not_eligible card
+  always has a "Doesn't match" row.
+- **What changed:**
+  - **API (`main.py`):** `status_check()` adds one row, last, to a
+    needs_checking result that has no decisive check that didn't pass. The
+    row has outcome "unknown", `decisive` true, and a `field` for its path:
+
+    | Path | `field` | `your_value` | `rule_text` |
+    |---|---|---|---|
+    | 1 | `no_checkable_rules` | null | null |
+    | 2 | `nothing_about_you` | null | null |
+    | 3 | `registration_gate` | null | the first own condition listed in caveats, else the first |
+    | 4 | `other_condition` | the fact (closest pair) | the residual it touches |
+    | 5 | `other_condition` | the fact, as generate.py words it | the paired condition (first pair) |
+    | 6 | `stricter_limit` | the person's answer as generate.py words a fact (e.g. "age: 60"), or null | the stricter clause |
+
+    `rule_verbatim` comes from `rule_quote()`, so `is_grounded()` against
+    eligibility_text, like every other check. Each path is read from data
+    the pipeline already has: the matcher's `note`, `reason`,
+    `own_conditions` and `residual_touches`, the explanation's
+    `relevant_unverified`, and for path 6 the trigger
+    `postprocess.caveats_for()` returns. It is a pure function of the
+    scheme's match, the profile and the confidences, so calling it again
+    with `finalize()`'s inputs gives the same clause.
+  - **The invariant:** `status_unexplained(status, checks)`. Every
+    needs_checking result has a decisive check that didn't pass, and every
+    not_eligible result a fail.
+  - **`scripts/check_match_unchanged.py`** checks the invariant on every
+    cached answer and lists each result that breaks it (query label, index,
+    status, scheme slug; never text). It then exits 1; `--save` only lists
+    them.
+  - **Frontend:** labels for the five fields (`src/lib/checks.ts`). A row
+    about the scheme rather than the person (`no_checkable_rules`,
+    `nothing_about_you`, `registration_gate`) has no "You said" line. A
+    why-row with no rule text doesn't get the "its text has no sentence for
+    this" note, which is about a check's source.
+- **Why:** the card must not show a status its own rows contradict.
+- **Evidence:**
+  - **Baselines** were saved before any change, from `c1a6b4a`, with
+    `UNIT_GUARD` off and on (no uncommitted changes under `backend/` or
+    `scripts/`).
+  - **The contradiction before the change:** in both baselines, 62 of the
+    1,010 results (in 40 of the 101 answered queries) were needs_checking
+    with no decisive row that didn't pass. 13 of them had no rows at all.
+    No not_eligible result lacked a fail row.
+  - **After (2026-12-02):** `scripts/check_match_unchanged.py` with an
+    allow-file of the 80 exact paths `results[0..9].checks[0..7]`. 121
+    cached understand-v4.1 queries: 101 answered from cache and 20 refused
+    (they would need an LLM call).
+    - **`UNIT_GUARD` off:** of the 101 compared, 61 identical and 40 with
+      only allowed differences; 0 unexpected. **Checks invariant: 0 of
+      1,010 results contradict their status.** Exit 0.
+    - **`UNIT_GUARD` on:** the same, with the same 62 differences.
+    - **All 62 allowed differences are `added`,** each at index
+      `len(old checks)` of its result, so a row appended last. They land on
+      exactly the 62 results that broke the invariant before, and on no
+      other.
+    - **Every other field is identical:** from a scratch save of the new
+      responses (outside the repo), every result's fields other than
+      `checks`, and every old row in `checks`, equal the baseline's.
+    - **The rows by path:** `nothing_about_you` 29, `no_checkable_rules`
+      13, `registration_gate` 10, `other_condition` 9 (paths 4 and 5; the
+      response doesn't say which) and `stricter_limit` 1. All are "unknown"
+      and decisive. 20 have a `rule_text`; 19 are word for word in the
+      scheme's text, and one `other_condition` condition is not, so it
+      shows the "verify on the official page" note.
+  - **API tests** (`tests/backend/test_status_checks.py`, 23 tests): the
+    real matcher and postprocess on fixture schemes, with understand,
+    retrieval and explain stubbed:
+    - one test per path: no record and a failed extraction; only the state
+      (`fx-open-to-all`); registration only (`fx-bocw-education`); a fact
+      close to a condition, and the closest of two (`fx-farmer-support`);
+      an `explain()` pair; a stricter limit on age (60 against 18-59) and on
+      disability (45% against "more than 80%");
+    - a clause not word for word in the scheme's text gets
+      `rule_verbatim` false;
+    - no row where a typed condition already says why (decisive unknowns,
+      an income fail), or for an eligible scheme;
+    - the row comes last, and with `status_check` switched off the whole
+      response is otherwise identical, with the matcher's results unchanged;
+    - `status_unexplained()` on nine cases.
+  - **The invariant on every stubbed `/match` response:** an autouse
+    fixture in `tests/conftest.py` checks every response a test builds and
+    fails the test at teardown. A test whose stubbed matcher returns
+    results the real one never would opts out with
+    `@pytest.mark.synthetic_matches` (registered in `pytest.ini`): the
+    follow-up tests, whose stub returns needs_checking with no conditions,
+    and the two tests that switch checks or the row off on purpose. The
+    fixture was itself checked: with `status_check` switched off for the
+    whole suite, it fails all 11 tests that reach these paths.
+  - `test_checks.py`'s no-record test now expects the
+    `no_checkable_rules` row instead of no checks.
+  - **vitest** (6 more tests, and the labels test extended to the five
+    fields): an `other_condition` row with
+    "You said" and the quote; a `stricter_limit` row with no value still
+    says "You didn't say."; the three rows about the scheme have no "You
+    said" line; an ordinary check with no rule text keeps its note; the
+    adapter passes the row through unchanged; the offline mock keeps the
+    invariant.
+- **Statuses:** **display only; cannot change a status.** The row is built
+  after `finalize()` sets each status, from data it only reads
+  (`caveats_for()` is a pure function). Nothing reads `checks`.
+- **Consequences to know:**
+  - **One row per card,** even when several facts touch several
+    conditions: the closest pair (path 4) or the model's first pair
+    (path 5). "Conditions to check" still lists every condition.
+  - **Path 5 rests on the model's pairing,** which the validator checks for
+    form (a real condition, a real fact, not a fact already checked) but
+    not for meaning.
+  - **"You said" for paths 5 and 6** uses generate.py's wording of a fact
+    ("age: 60", "annual income ₹1,50,000"), and the English text of an
+    "other fact".
 - **Measuring it:** nothing to measure on the gold set: no status changes.
   No evaluation was run.
 

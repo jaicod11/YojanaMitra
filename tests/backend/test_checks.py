@@ -81,6 +81,7 @@ def test_a_condition_that_cannot_decide_alone_is_marked(pension):
     assert all(c.decisive for f, c in checks.items() if f != "not_availing_other_scheme")
 
 
+@pytest.mark.synthetic_matches                   # the second answer has its checks switched off
 def test_checks_leave_every_other_field_unchanged(pension, monkeypatch):
     with_checks = ask().model_dump()
     matched = pension.matched[-1]
@@ -92,10 +93,11 @@ def test_checks_leave_every_other_field_unchanged(pension, monkeypatch):
     assert pension.matched[-1] == matched                # the matcher's conditions were only read
 
 
-def test_a_scheme_with_no_constraint_record_has_no_checks(monkeypatch):
+def test_a_scheme_with_no_constraint_record_has_only_the_row_that_says_so(monkeypatch):
     Stubs(monkeypatch, ["fx-failed"])
     result = ask().results[0]
-    assert (result.status, result.checks) == ("needs_checking", [])
+    assert result.status == "needs_checking"
+    assert [(c.field, c.outcome, c.decisive) for c in result.checks] == [("no_checkable_rules", "unknown", True)]
 
 
 def test_checks_are_in_the_json_response(pension):
