@@ -238,7 +238,28 @@ It returns up to 10 schemes, each with:
 - conditions to check;
 - the cited clause;
 - the documents list;
-- the apply link.
+- the apply link;
+- `checks`: each condition the matcher checked, as `{field, outcome,
+  your_value, rule_text, rule_verbatim, decisive}`.
+  - **Order:** fails first, then passes, then the ones it couldn't check.
+  - **`outcome`** is `"pass"`, `"fail"` or `"unknown"`.
+  - **`your_value`** is what the person said, as the matcher read it, or
+    `null`.
+  - **`rule_text`** is the scheme's own sentence for that rule, from its
+    constraint record, or `null` when the record has none (mostly the state
+    check, which comes from the scheme's level and state).
+    `rule_verbatim` is false when that text isn't word for word in the
+    scheme's eligibility text.
+  - **`decisive`** is false for a condition that can't decide the status on
+    its own.
+  - **Display only:** checks are built after the status is set, and nothing
+    reads them.
+
+  The card shows them under "How we checked this". Each row has an icon and
+  a word ("Passed", "Doesn't match" or "Couldn't check"), the field in plain
+  words, "You said: …", and the rule quoted. A rule that isn't word for word
+  gets the usual "verify on the official page" note, and a check that can't
+  decide the result alone is shown smaller and says so.
 
 It also returns `profile_confidence`, one entry per understood field:
 - `field`, `value` and `confidence`;
@@ -683,6 +704,17 @@ cd frontend && npm run typecheck     # tsc --noEmit
     amount stays unknown;
   - in the frontend: "Question N of 3", Skip, and the income choices
     putting their words into the box.
+- **"How we checked this":**
+  - through the API, with understand, retrieval and explain stubbed and
+    the real matcher on a fixture scheme: one check per typed condition,
+    fails first, then passes, then unknowns, with the person's value and
+    the scheme's own words;
+  - a check with no rule text, and one that can't decide the status alone;
+  - every other field identical with and without checks;
+  - a rule the matcher joined from several spans, checked part by part;
+  - in the frontend: the adapter (order, older servers, unknown outcomes
+    dropped), and each row's icon and word, label, "You said", quote and
+    flags.
 - **The unit guard:**
   - each rule, in English, Hindi and Telugu;
   - that it works on a copy;

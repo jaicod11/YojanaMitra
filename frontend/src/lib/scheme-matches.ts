@@ -38,6 +38,30 @@ export type Condition = {
   verbatim: boolean;
 };
 
+export type CheckOutcome = "pass" | "fail" | "unknown";
+
+/** A value the matcher compared: a profile value, or for "category" an
+ * object of whichever of caste_category, is_minority and disability_percent
+ * are known. */
+export type CheckValue =
+  string | number | boolean | string[] | Record<string, string | number | boolean> | null;
+
+/** One typed condition the matcher checked ("How we checked this"). Display
+ * only. */
+export type Check = {
+  /** The matcher's condition name (age, income, land, category, ...). */
+  field: string;
+  outcome: CheckOutcome;
+  /** What the person said, as the matcher read it; null when not given. */
+  your_value: CheckValue;
+  /** The scheme's own words for this rule, or null when its record has none. */
+  rule_text: string | null;
+  /** false when rule_text is not found word for word in the scheme's text. */
+  rule_verbatim: boolean;
+  /** false for a condition that can't decide the result on its own. */
+  decisive: boolean;
+};
+
 export type SchemeMatch = {
   slug: string;
   scheme_name: string;
@@ -57,6 +81,8 @@ export type SchemeMatch = {
   /** unverified_conditions not in caveats, in order, deduplicated, with their
    * verbatim flags ("Also noted for this scheme"). */
   extra_items: Condition[];
+  /** Fails, then passes, then unknowns, as the API orders them. */
+  checks: Check[];
   documents: string[];
   apply_url: string | null;
   last_updated: string | null;

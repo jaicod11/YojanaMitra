@@ -3,6 +3,9 @@ import type { Answer } from "@/lib/follow-up";
 import type { Corrections } from "@/lib/profile-fields";
 import {
   LANGUAGE_CODES,
+  type Check,
+  type CheckOutcome,
+  type CheckValue,
   type Condition,
   type Confidence,
   type Language,
@@ -29,6 +32,15 @@ export type ApiProfileField = {
   source?: string;
 };
 
+export type ApiCheck = {
+  field: string;
+  outcome: string;
+  your_value: unknown;
+  rule_text: string | null;
+  rule_verbatim: boolean;
+  decisive: boolean;
+};
+
 export type ApiSchemeMatch = {
   slug: string;
   scheme_name: string | null;
@@ -45,6 +57,8 @@ export type ApiSchemeMatch = {
   apply_url: string | null;
   last_updated: string | null;
   source_url: string | null;
+  /** Added with "How we checked this"; an older server leaves it out. */
+  checks?: ApiCheck[];
 };
 
 export type ApiMatchResponse = {
@@ -201,6 +215,7 @@ function errorDetail(text: string): string | null {
 
 const STATUSES: readonly Status[] = ["eligible", "needs_checking", "not_eligible"];
 const CONFIDENCES: readonly Confidence[] = ["high", "medium", "low"];
+const OUTCOMES: readonly CheckOutcome[] = ["pass", "fail", "unknown"];
 
 /**
  * Checks the response's shape and converts it for the UI. It never changes a
@@ -221,6 +236,11 @@ const CONFIDENCES: readonly Confidence[] = ["high", "medium", "low"];
  * - extra_items: unverified_conditions not in caveats, order kept,
  *   duplicates dropped, each with its own unverified_verbatim flag
  * - list fields default to [], requires_dependent_note to false
+ * - checks: kept in the server's order (fails, passes, unknowns). A check
+ *   whose outcome isn't pass / fail / unknown is dropped rather than
+ *   reinterpreted. A missing rule_verbatim counts as not verbatim, so the
+ *   "verify" note is shown; a missing decisive counts as decisive. An older
+ *   server's missing list becomes []
  */
 export function toMatchResponse(payload: unknown): MatchResponse {
   if (!isRecord(payload) || !Array.isArray(payload["results"])) {
@@ -293,11 +313,41 @@ function toSchemeMatch(raw: unknown): SchemeMatch {
     requires_dependent_note: raw["requires_dependent_note"] === true,
     caveat_items: caveats.map((text, i) => ({ text, verbatim: caveatsVerbatim[i] === true })),
     extra_items: extraItems,
+    checks: Array.isArray(raw["checks"]) ? raw["checks"].flatMap(toCheck) : [],
     documents: stringList(raw["documents"]),
     apply_url: nonEmptyString(raw["apply_url"]),
     last_updated: nonEmptyString(raw["last_updated"]),
     source_url: nonEmptyString(raw["source_url"]),
   };
+}
+
+function toCheck(raw: unknown): Check[] {
+  if (!isRecord(raw) || !OUTCOMES.includes(raw["outcome"] as CheckOutcome)) return [];
+  return [
+    {
+      field: String(raw["field"] ?? ""),
+      outcome: raw["outcome"] as CheckOutcome,
+      your_value: toCheckValue(raw["your_value"]),
+      rule_text: nonEmptyString(raw["rule_text"]),
+      rule_verbatim: raw["rule_verbatim"] === true,
+      decisive: raw["decisive"] !== false,
+    },
+  ];
+}
+
+function toCheckValue(value: unknown): CheckValue {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+    return value;
+  if (Array.isArray(value)) return value.map(String);
+  if (isRecord(value)) {
+    const entries = Object.entries(value).filter(
+      (entry): entry is [string, string | number | boolean] =>
+        ["string", "number", "boolean"].includes(typeof entry[1]),
+    );
+    return Object.fromEntries(entries);
+  }
+  return String(value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

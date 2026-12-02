@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { CheckList } from "@/components/check-list";
 import { ClarifyPanel } from "@/components/clarify-panel";
 import { UnderstoodPanel } from "@/components/understood-panel";
 import { ApiError, fetchMatches } from "@/lib/api";
@@ -510,6 +511,16 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
 
       <div className={`mt-6 grid gap-5 border-t border-border pt-5 ${hasDocuments ? "md:grid-cols-[1.3fr_1fr] md:gap-8" : ""}`}>
         <Accordion type="multiple">
+          {scheme.checks.length > 0 && (
+            <AccordionItem value="checks" className="border-none">
+              <AccordionTrigger className="py-2 text-base text-foreground hover:text-primary hover:no-underline">
+                How we checked this ({scheme.checks.length})
+              </AccordionTrigger>
+              <AccordionContent className="pt-2">
+                <CheckList checks={scheme.checks} />
+              </AccordionContent>
+            </AccordionItem>
+          )}
           {scheme.caveat_items.length > 0 && (
             <AccordionItem value="caveats" className="border-none">
               <AccordionTrigger className="py-2 text-base text-foreground hover:text-primary hover:no-underline">

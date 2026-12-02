@@ -42,6 +42,8 @@ again, and adds `backend/app/corrections.py`.
 
 #18 changes `backend/app/main.py` and `backend/app/corrections.py` again.
 
+#19 changes `backend/app/main.py` again (display only).
+
 No frozen file changed.
 
 This log was compiled from the code and the work sessions, not from git.
@@ -71,6 +73,8 @@ Since then:
 - **#18:** the income question's "whole family" and "only my own" choices,
   and the next field when an asked one still blocks. It can change a status
   only through answers.
+- **#19:** each card's checks, "How we checked this". Display only; it
+  cannot change a status.
 
 ## Summary
 
@@ -91,6 +95,7 @@ Since then:
 | 13 | Automated tests and CI | **No:** tests and CI only, with no application code changed | The suite itself; a SHA-256 manifest of `data/index`, `data/interim` and `data/gold`, unchanged; `git diff` shows no change under `backend/` or `scripts/` |
 | 14 | Unit guard (`app/unit_guard.py`) | **Only when on.** Drop-only, behind `UNIT_GUARD`, default off. When on, it can move a status to needs_checking, never to eligible or not_eligible | Corpus scan of all 220 cached understandings: 0 drops; a property test over 1,500 generated profiles; `/match` on 98 cached queries, flag off and on, identical apart from #15 |
 | 15 | `split_documents` keeps a number that belongs to a document name | **No:** display only | Corpus scan of 2,062 documents lists: 4 change, 0 lose an item; `/match` on 98 cached queries: 5 responses differ, in their documents lists only |
+| 19 | Each card's checks (`Result.checks`, "How we checked this"): every typed condition the matcher evaluated, with the person's value and the scheme's own rule text | **No: display only.** Built after the status is set, from conditions that are only read; nothing reads it | API tests with the real matcher on fixture schemes (order, values, rule text, with and without checks identical); `/match` on 101 cached queries, flag off and on, against baselines saved from `ee257c2` before the change: only `results[i].checks` added |
 | 18 | Whose income, and the next field: the income question offers family and own-income choices whose words the matcher reads; a confirming reply adds its words to the evidence; an asked field that still blocks makes way for the next | **Only through answers:** a reply that states its basis can now decide an income cap, and more questions can be asked (still at most 3) | The choices' words run through the real basis reader in en, hi and te; the real matcher on a family and an individual cap; next-field tests with match stubbed; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: identical |
 | 17 | Follow-up questions (`app/answers.py`): up to 3 rounds, never the same field twice; a one-number reply is read as its field | **Yes:** more facts reach the matcher. Parsed replies enter as corrections (high confidence, the reply as evidence), and other replies go back into the description for understand() | Parser tests on every listed format and the refusals; round logic with understand, match and explain stubbed; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: only the new `clarifying_field` key differs |
 | 16 | Corrections (`app/corrections.py`): the person edits or removes understood fields | **Only when the person submits a correction;** corrected values enter at high confidence. It can change which schemes are retrieved, only when the person corrects state or occupation | A removal property test over 1,500 profiles; conservativeness tests against the matcher; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: 0 unexpected differences, the 742 allowed ones all the two new keys |
@@ -476,7 +481,8 @@ against which code, and where the scored run's understand outputs came from.
   - #15 is a display-only documents fix;
   - #16 adds the person's corrections;
   - #17 adds up to three follow-up questions;
-  - #18 adds the income choices and the next field.
+  - #18 adds the income choices and the next field;
+  - #19 adds each card's checks, display only.
 
   None of them touches a frozen component.
   - The deployed retrieval mode is still hybrid, although dense scored higher
@@ -1083,6 +1089,116 @@ against which code, and where the scored run's understand outputs came from.
   rows picks income (gold_082 state, gold_099 occupation, gold_086 none),
   so the income choices can't be measured on dev without new scripted
   replies, as in #17.
+
+## 19. "How we checked this": each card's checks
+
+- **What changed:**
+  - **API (`main.py`):** every result gains `checks`, one entry per typed
+    condition `match()` evaluated for that scheme: `{field, outcome,
+    your_value, rule_text, rule_verbatim, decisive}`. It is built by
+    `scheme_checks()` from the matcher's conditions:
+    - **`field`:** the matcher's condition name (age, income, land,
+      category, state, ...);
+    - **`outcome`:** the condition's `result`;
+    - **`your_value`:** its `profile_value` (for category, an object of the
+      caste, minority and disability values known);
+    - **`rule_text`:** its `source_span`, the constraint record's
+      provenance;
+    - **`decisive`:** its `decisive` flag.
+  - **Order:** fails, then passes, then unknowns; within each, the matcher's
+    order.
+  - **`rule_verbatim`** uses `is_grounded()` against eligibility_text, like
+    the other verbatim flags. The matcher joins a rule's list of spans with
+    " | ", and that joined string never occurs in the scheme's text. So
+    `rule_quote()` checks such a span part by part and shows it joined with
+    " … ".
+  - **Frontend:** a "How we checked this" accordion, first on each
+    `SchemeCard` (`src/components/check-list.tsx`, with labels and values
+    in `src/lib/checks.ts`). Each row has:
+    - an icon of its own shape (circled check, cross or question mark) and a
+      word ("Passed", "Doesn't match", "Couldn't check"), so the outcome
+      never rests on colour;
+    - a plain-language label;
+    - "You said: …", or "You didn't say.";
+    - the rule quoted, with the usual "(our reading of the scheme text —
+      verify on the official page)" when `rule_verbatim` is false, or "From
+      the scheme's details; its text has no sentence for this." when there
+      is no rule text.
+
+    A non-decisive row is smaller and fainter, and says in words that it
+    doesn't decide the result alone. The adapter keeps the server's order
+    and drops a check with an unknown outcome rather than reinterpreting
+    it. An older server's missing list becomes `[]`. The offline mock
+    carries checks.
+- **Why:** a card said which status a scheme got, but not which of the
+  person's facts were checked against which rule (Khushi's clause-by-clause
+  card).
+- **What the corpus holds** (a read-only scan of the 2,045 constraint
+  records on 2026-12-02, before writing any code):
+  - every provenance span present is word for word in its scheme's
+    eligibility text, so `rule_verbatim` is almost always true;
+  - 56 rules have a list of spans (`not_availing_other_scheme` 36,
+    `requires_bocw_registration` 12, `bpl_household` 8), which is why lists
+    are checked part by part;
+  - the only check without a span is state (867 records, central schemes
+    included). It comes from the scheme's level and state, not a sentence,
+    so `rule_text` is null and the card says so;
+  - only `not_availing_other_scheme` can be non-decisive (when no prior
+    benefit is stated).
+- **Evidence:**
+  - **Every existing field unchanged:** `scripts/check_match_unchanged.py`
+    on every cached query. The script runs on copies of the understand and
+    generate caches, refuses any call that would need an LLM, and checks
+    that the copies weren't written. Baselines were saved before any change
+    from `ee257c2`, with `UNIT_GUARD` off and on; the guard-on one was
+    re-saved from HEAD's `main.py` in a scratch copy, because the first
+    save overlapped the edit (it had no `checks` either). The only allowed
+    paths were `results[0].checks` to `results[9].checks`.
+  - **Result (2026-12-02):** 121 cached understand-v4.1 queries; 101
+    answered from cache and 20 refused (they would need an LLM call).
+    - `UNIT_GUARD` off: of the 101 compared, 0 were identical, 101 had
+      only allowed differences and 0 had unexpected differences.
+    - `UNIT_GUARD` on: the same.
+    - In both runs, all 1,010 allowed differences (101 responses × 10
+      results) are `added results[i].checks`. None is a changed or removed
+      value, so every existing field (status, reason, caveats, verbatim
+      flags, profile_confidence, the question, the notice) is identical.
+  - **API tests** (`tests/backend/test_checks.py`, 16 tests): understand,
+    retrieval and explain stubbed, and the real matcher on
+    `fx-old-age-pension`:
+    - its five checks in order (income fail; age and state pass; BPL and
+      not-availing unknown);
+    - the person's values and the scheme's own sentences;
+    - state with no rule text;
+    - not-availing as the only non-decisive check;
+    - the whole response identical with `scheme_checks` stubbed to `[]`,
+      apart from `checks`, and the matcher's conditions unchanged;
+    - no checks for a scheme with no constraint record;
+    - the JSON keys;
+    - `rule_quote()` on single, whitespace-different, unmatched and joined
+      spans;
+    - a joined list from a real record;
+    - the matcher's order kept within each outcome.
+  - **vitest** (15 tests): the adapter (order, every other field unchanged,
+    unknown outcomes dropped, defaults for missing flags, category values,
+    empty rule text, the mock), and the rows in jsdom (order; icon and word
+    on every row, with three different shapes; label, "You said" and
+    quote; the verbatim flag; no rule text; the non-decisive row and its
+    words), plus every label and value format.
+- **Statuses:** **display only; cannot change a status.** `checks` is built
+  after `finalize()` sets each status, from the matcher's conditions, which
+  it only reads. Nothing else reads it: not the matcher, not `explain()`,
+  not post-processing, and not the frontend's sorting or counts.
+- **Consequences to know:**
+  - **A downgraded card can show only passes.** When post-processing moves
+    an eligible scheme to needs checking (a stricter bound in its own text,
+    #5), every typed check may still say "Passed". The reason and
+    "Conditions to check" say why.
+  - **"You said" shows what the matcher read,** including a value it didn't
+    use (low confidence makes the check "Couldn't check").
+  - **Labels are English,** like the rest of the page's own text.
+- **Measuring it:** nothing to measure on the gold set: no status changes.
+  No evaluation was run.
 
 ## Known gaps
 

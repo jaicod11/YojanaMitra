@@ -40,6 +40,10 @@ Everything this module adds sits outside the frozen components
   showing other schemes
 - matched_clause: the clause the explanation cites, or the chunk retrieval
   matched on
+- checks: each typed condition the matcher checked (fails, then passes,
+  then unknowns) with the person's value and the scheme's own rule text,
+  flagged rule_verbatim like the other verbatim flags. Display only: built
+  after the status, read by nothing (see scheme_checks)
 - results beyond the five explain() covers get generate.py's code-written
   template, so every result has a reason (app/postprocess.collect)
 - caveats_verbatim / unverified_verbatim flag, entry by entry, whether a
@@ -279,6 +283,40 @@ def unasked_matches(matched, asked):
     return unasked
 
 
+# matcher.evaluate_scheme joins a rule's list of provenance spans with this.
+RULE_SPAN_SEPARATOR = " | "
+CHECK_ORDER = {"fail": 0, "pass": 1, "unknown": 2}
+
+
+def rule_quote(span, scheme_text):
+    """(the rule's text to quote, whether it is word for word in scheme_text),
+    from a condition's source_span. A span the matcher joined from several
+    (" | ") is checked part by part and shown joined with " … ", since the
+    joined string itself never occurs in the scheme's text. (None, False)
+    when there is no span."""
+    if not isinstance(span, str) or not span.strip():
+        return None, False
+    if is_grounded(span, scheme_text):
+        return span, True
+    parts = [p.strip() for p in span.split(RULE_SPAN_SEPARATOR) if p.strip()]
+    if len(parts) < 2:
+        return span, False
+    return " … ".join(parts), all(is_grounded(p, scheme_text) for p in parts)
+
+
+def scheme_checks(conditions, scheme_text):
+    """The card's "How we checked this": one Check per typed condition match()
+    evaluated, fails first, then passes, then unknowns, each group in the
+    matcher's order. Display only: it reads the conditions and changes
+    nothing."""
+    checks = []
+    for c in conditions:
+        text, verbatim = rule_quote(c.get("source_span"), scheme_text)
+        checks.append(Check(field=c["field"], outcome=c["result"], your_value=c.get("profile_value"),
+                            rule_text=text, rule_verbatim=verbatim, decisive=c.get("decisive", True) is not False))
+    return sorted(checks, key=lambda check: CHECK_ORDER[check.outcome])
+
+
 # ---------------------------------------------------------------------------
 # Request and response
 # ---------------------------------------------------------------------------
@@ -352,6 +390,29 @@ class ProfileField(BaseModel):
     source: Literal["extracted", "corrected"] = "extracted"
 
 
+class Check(BaseModel):
+    """One typed condition the matcher checked, for the card's "How we
+    checked this". Display only: built from match()'s conditions after the
+    status is set, and read by nothing else."""
+    # The matcher's condition name: age, income, land, education_class,
+    # education_stage, gender, category, residence, marital_status, state,
+    # bpl_household, registered_construction_worker, occupation,
+    # not_availing_other_scheme.
+    field: str
+    outcome: Literal["pass", "fail", "unknown"]
+    # The profile value the matcher compared; null when not given. For
+    # category, an object of whichever of caste_category, is_minority and
+    # disability_percent are known.
+    your_value: Any = None
+    # The scheme's own words for this rule (the constraint record's
+    # provenance); null when the record has none (mostly the state check,
+    # which comes from the scheme's level and state).
+    rule_text: str | None = None
+    rule_verbatim: bool = False
+    # False for a condition that can't decide the status on its own.
+    decisive: bool = True
+
+
 class Result(BaseModel):
     slug: str
     scheme_name: str | None
@@ -368,6 +429,7 @@ class Result(BaseModel):
     apply_url: str | None
     last_updated: str | None
     source_url: str | None
+    checks: list[Check] = []
 
 
 class MatchResponse(BaseModel):
@@ -509,6 +571,7 @@ def match_schemes(request: MatchRequest):
             documents=split_documents(record.get("documents_text")),
             apply_url=record.get("source_url"), last_updated=record.get("last_updated"),
             source_url=record.get("source_url"),
+            checks=scheme_checks(m.get("conditions") or [], scheme_text),
         ))
 
     return MatchResponse(
