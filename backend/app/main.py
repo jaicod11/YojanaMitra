@@ -2,10 +2,19 @@
 
     uvicorn app.main:app --app-dir backend --port 8000
 
-POST /match takes {"query", "language", "clarification"} and returns the shape
-the frontend expects: profile_confidence, clarifying_question, notice and
-results. A clarification is appended to the query and the whole pipeline runs
-again on the combined text.
+POST /match takes {"query", "language", "answers", "corrections"} (and the
+older "clarification", which counts as one answer with no field) and returns
+the shape the frontend expects: profile_confidence, clarifying_question,
+clarifying_field, notice and results.
+
+Follow-ups: up to three questions per search, never the same field twice
+(app/answers.py). A reply for age, income, land or disability that holds
+exactly one number is read in code as that field, and becomes a correction
+with the reply as its evidence. Every other reply is appended to the query,
+and the whole pipeline runs again on the combined text. When the matcher's
+pick was already asked, the next field is picked from a copy of the matches
+with the asked fields taken out of each scheme's blocking_fields (see
+unasked_matches); the 0.5 minimum score still applies.
 
 GET /health returns {"status": "ok"} and each LLM provider's key state
 (keys available, cooling down, retired; last failure) without calling any
@@ -60,6 +69,7 @@ Degraded mode: if no LLM provider answers, understand() and explain() fail
 over to an empty profile and the code-written templates, so /match still
 returns the matched schemes with reasons.
 """
+import copy
 import inspect
 import json
 import logging
@@ -75,9 +85,10 @@ from typing import Any, Literal
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from uvicorn.logging import DefaultFormatter
 
+from app import answers as answers_module
 from app import corrections as corrections_module
 from app import generate
 from app import matcher as matcher_module
@@ -256,14 +267,52 @@ def shown_evidence(evidence, text):
     return " … ".join(spans)
 
 
+def unasked_matches(matched, asked):
+    """A copy of match()'s results with the fields already asked taken out of
+    every scheme's blocking_fields, for picking the next follow-up question.
+    matched itself is left as it is: the results, their reasons and the
+    response are built from it. select_clarifying_field() on the copy keeps
+    its own rules (top 10, weight 1/rank, 0.5 minimum score)."""
+    unasked = copy.deepcopy(matched)
+    for r in unasked:
+        r["blocking_fields"] = {f: kind for f, kind in r["blocking_fields"].items() if f not in asked}
+    return unasked
+
+
 # ---------------------------------------------------------------------------
 # Request and response
 # ---------------------------------------------------------------------------
 
+class Answer(BaseModel):
+    """One reply to a follow-up question: the field it asked about (null for
+    understand()'s own question) and what the person typed."""
+    field: str | None = None
+    text: str = Field(min_length=1, max_length=MAX_QUERY_CHARS)
+
+    @field_validator("field")
+    @classmethod
+    def _known_field(cls, value):
+        if value is not None and value not in PROFILE_KEYS:
+            raise ValueError(f"{value!r} is not a profile field")
+        return value
+
+    @field_validator("text")
+    @classmethod
+    def _not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("an answer must not be blank")
+        return value
+
+
 class MatchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=MAX_QUERY_CHARS)
     language: str = "en"
+    # The older single answer. It still works: it counts as one answer with
+    # no field (see answer_list).
     clarification: str | None = Field(default=None, max_length=MAX_QUERY_CHARS)
+    # Every reply to the follow-up questions so far, in order; at most
+    # answers.MAX_ANSWERS, together with a clarification.
+    answers: list[Answer] | None = None
     # {field: value}, the person's fixes to what was understood; null removes
     # a field. Only the fields in app/corrections.EDITABLE; anything else is
     # a 422.
@@ -273,6 +322,20 @@ class MatchRequest(BaseModel):
     @classmethod
     def _valid_corrections(cls, value):
         return corrections_module.validate(value)
+
+    @model_validator(mode="after")
+    def _at_most_three_answers(self):
+        if len(self.answer_list()) > answers_module.MAX_ANSWERS:
+            raise ValueError(f"at most {answers_module.MAX_ANSWERS} answers, counting a clarification")
+        return self
+
+    def answer_list(self):
+        """The answers as [{"field", "text"}], with a clarification as a last
+        answer with no field. A blank clarification is ignored, as it always was."""
+        out = [{"field": a.field, "text": a.text} for a in self.answers or []]
+        if self.clarification and self.clarification.strip():
+            out.append({"field": None, "text": self.clarification})
+        return out
 
 
 class ProfileField(BaseModel):
@@ -311,6 +374,10 @@ class MatchResponse(BaseModel):
     profile_confidence: list[ProfileField]
     clarifying_question: str | None
     notice: str | None
+    # The field clarifying_question asks about; null for understand()'s own
+    # question, and when there is no question. The frontend sends it back
+    # with the answer, so the field is never asked twice.
+    clarifying_field: str | None = None
     results: list[Result]
 
 
@@ -359,9 +426,14 @@ def health():
 @app.post("/match", response_model=MatchResponse)
 def match_schemes(request: MatchRequest):
     language = request.language if request.language in LANGUAGES else "en"
+    # Follow-up answers (app/answers.py): a numeric field's reply that parses
+    # becomes a correction with the reply as its evidence; every other reply is
+    # appended to the description, as the clarification always was.
+    answer_list = request.answer_list()
+    from_answers, answer_evidence, answer_texts = answers_module.split(answer_list)
     text = request.query.strip()
-    if request.clarification and request.clarification.strip():
-        text = f"{text} {request.clarification.strip()}"
+    if answer_texts:
+        text = f"{text} {' '.join(answer_texts)}"
 
     try:
         u = understand(text, language)
@@ -373,11 +445,15 @@ def match_schemes(request: MatchRequest):
         u, _drops = unit_guard.apply(u)
     # The person's corrections, after the guard, so a correction can restore a
     # field the guard dropped. On a copy; only when the request carries some
-    # (app/corrections.py).
+    # (app/corrections.py). Parsed answers are corrections too, applied in the
+    # same overlay with their reply as evidence; an explicit correction wins.
     corrected = {}
-    if request.corrections:
+    explicit = request.corrections or {}
+    merged = {**from_answers, **explicit}
+    if merged:
+        evidence_for = {f: answer_evidence[f] for f in from_answers if f not in explicit}
         try:
-            u, corrected = corrections_module.apply(u, request.corrections)
+            u, corrected = corrections_module.apply(u, merged, evidence_for)
         except corrections_module.CorrectionConflict as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
     profile = u["profile"]
@@ -392,15 +468,24 @@ def match_schemes(request: MatchRequest):
         selection = select_clarifying_field(matched, top=TOP_K)
     explained = explain(profile, facts, matched, language)
 
-    # -- clarifying question: understand()'s fallback for a nearly empty
-    # profile, otherwise the field the matcher would ask about. Not asked
-    # again once the person has answered one.
-    question = None
-    if not request.clarification:
-        question = u.get("clarifying_question")
-        if not question and selection and selection.get("field"):
+    # -- follow-up question: up to answers.MAX_ANSWERS rounds, and never the
+    # same field twice. understand()'s own question (no field, for a nearly
+    # empty profile) only on the first round; otherwise the field the matcher
+    # picks. If that field was already asked (its answer didn't settle it),
+    # the matcher picks again with the asked fields left out, so the next
+    # field that still blocks is asked instead.
+    question, question_field = None, None
+    asked = {a["field"] for a in answer_list if a["field"]}
+    if len(answer_list) < answers_module.MAX_ANSWERS:
+        if not answer_list:
+            question = u.get("clarifying_question")
+        if selection and selection.get("field") in asked:
+            selection = select_clarifying_field(unasked_matches(matched, asked), top=TOP_K)
+        field = selection.get("field") if selection else None
+        if not question and field and field not in asked:
             try:
-                question = phrase_question(selection["field"], language, refine=selection["kind"] == "refine")
+                question = phrase_question(field, language, refine=selection["kind"] == "refine")
+                question_field = field
             except (UnderstandError, ValueError) as e:
                 log.warning("phrase_question() failed, no clarifying question: %s", e)
                 question = None
@@ -433,6 +518,7 @@ def match_schemes(request: MatchRequest):
                          source="corrected" if k in corrected else "extracted")
             for k in PROFILE_KEYS if profile.get(k) not in (None, []) or corrected.get(k) == "removed"],
         clarifying_question=question,
+        clarifying_field=question_field,
         notice=(f"We couldn't find a scheme called {name}. Here are schemes that may fit your situation."
                 if (name := unknown_scheme_name(text, u["search_query_en"])) else None),
         results=results,

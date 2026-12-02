@@ -1,0 +1,20 @@
+{
+  "note": "The two income choices on the follow-up question about annual_income_inr. A choice puts its 'words' into the answer box, and the person's reply is sent as typed, so the matcher reads its income basis from these words. Every 'words' must be read by backend/app/matcher.py's basis reader as that basis: tests/backend/test_income_basis.py checks it. The reader does not read 'my own income', 'मेरी अपनी आय', 'నా సొంత ఆదాయం' or 'నా ఒక్కరి ఆదాయం', so the words use the plain forms. The labels are only shown.",
+  "languages": {
+    "en": {
+      "legend": "Whose income is this?",
+      "family": { "label": "Whole family's yearly income", "words": "family income" },
+      "individual": { "label": "Only my own yearly income", "words": "my income" }
+    },
+    "hi": {
+      "legend": "यह किसकी आय है?",
+      "family": { "label": "पूरे परिवार की सालाना आय", "words": "परिवार की आय" },
+      "individual": { "label": "सिर्फ़ मेरी अपनी सालाना आय", "words": "मेरी आय" }
+    },
+    "te": {
+      "legend": "ఇది ఎవరి ఆదాయం?",
+      "family": { "label": "మొత్తం కుటుంబ వార్షిక ఆదాయం", "words": "కుటుంబ ఆదాయం" },
+      "individual": { "label": "నా ఒక్కరి వార్షిక ఆదాయం మాత్రమే", "words": "నా ఆదాయం" }
+    }
+  }
+}

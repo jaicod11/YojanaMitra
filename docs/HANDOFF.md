@@ -185,7 +185,7 @@ team members, and the deadline. The owner should fill these in here.
 **Frontend details:**
 - The dev server runs on port 8080 with `strictPort` (§9).
 - State lives in React only: nothing is stored in localStorage, sessionStorage or cookies.
-- The clarifying question appears above the results, at most 2 rounds per search.
+- Follow-up questions appear above the results: up to 3 per search, never the same field twice, shown as "Question N of 3", and "Skip" stops them. (Corrected 2026-12-02. This line used to say "at most 2 rounds per search", but the backend asked only once; CHANGES_SINCE_FREEZE.md #17 changed both sides.)
 - A "taking longer" message shows after 15 s; requests time out at 90 s.
 - Each result has a "Conditions to check" list and an "Also noted for this scheme" list.
 - Each result has one "View & apply on myScheme (official site)" link.

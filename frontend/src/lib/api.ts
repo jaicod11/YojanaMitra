@@ -1,4 +1,5 @@
 import { MOCK_RESPONSE } from "@/lib/mock-matches";
+import type { Answer } from "@/lib/follow-up";
 import type { Corrections } from "@/lib/profile-fields";
 import {
   LANGUAGE_CODES,
@@ -49,6 +50,8 @@ export type ApiSchemeMatch = {
 export type ApiMatchResponse = {
   profile_confidence: ApiProfileField[];
   clarifying_question: string | null;
+  /** Added with follow-ups; an older server leaves it out. */
+  clarifying_field?: string | null;
   notice: string | null;
   results: ApiSchemeMatch[];
 };
@@ -81,22 +84,26 @@ export class ApiError extends Error {
 export type MatchRequestBody = {
   query: string;
   language: string;
-  clarification?: string;
+  answers?: Answer[];
   corrections?: Corrections;
 };
 
-/** The request body: the original description, its language, the person's
- * clarification answers and every correction so far. Empty ones are left out,
- * so a request without corrections is what it was before they existed. */
+/** The request body: the original description, its language, every
+ * follow-up answer so far (each with the field it answers) and every
+ * correction so far. Empty ones are left out, so a request with neither is
+ * what it was before they existed. */
 export function matchRequestBody(
   query: string,
   language: Language,
-  clarification?: string,
+  answers?: readonly Answer[],
   corrections?: Corrections,
 ): MatchRequestBody {
   const body: MatchRequestBody = { query, language: LANGUAGE_CODES[language] };
-  if (clarification?.trim()) {
-    body.clarification = clarification.trim();
+  const sent = (answers ?? [])
+    .map((answer) => ({ field: answer.field, text: answer.text.trim() }))
+    .filter((answer) => answer.text);
+  if (sent.length > 0) {
+    body.answers = sent;
   }
   if (corrections && Object.keys(corrections).length > 0) {
     body.corrections = corrections;
@@ -105,16 +112,17 @@ export function matchRequestBody(
 }
 
 /**
- * POST /match. clarification is the person's answer(s) to a clarifying
- * question; the query stays the original description, and the server combines
- * the two. corrections are the person's fixes to what was understood, all of
- * them so far ({field: value}; null removes a field). With VITE_USE_MOCK=true
- * the built-in mock is returned instead.
+ * POST /match. answers are the person's replies to follow-up questions, all
+ * of them so far, each with the field it answers; the query stays the
+ * original description, and the server combines them. corrections are the
+ * person's fixes to what was understood, all of them so far ({field: value};
+ * null removes a field). With VITE_USE_MOCK=true the built-in mock is
+ * returned instead.
  */
 export async function fetchMatches(
   query: string,
   language: Language,
-  clarification?: string,
+  answers?: readonly Answer[],
   corrections?: Corrections,
 ): Promise<MatchResponse> {
   if (import.meta.env.VITE_USE_MOCK === "true") {
@@ -127,7 +135,7 @@ export async function fetchMatches(
     throw new ApiError("config", "This app is not connected to a server: VITE_API_BASE_URL is not set.");
   }
 
-  const body = matchRequestBody(query, language, clarification, corrections);
+  const body = matchRequestBody(query, language, answers, corrections);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -198,7 +206,7 @@ const CONFIDENCES: readonly Confidence[] = ["high", "medium", "low"];
  * Checks the response's shape and converts it for the UI. It never changes a
  * status, reason or condition; it only fills in defaults and pairs lists:
  *
- * - notice, clarifying_question: string, or null when absent or empty
+ * - notice, clarifying_question, clarifying_field: string, or null when absent or empty
  * - profile_confidence value: string / number / boolean / string[] kept as
  *   they are; anything else becomes text; null stays null
  * - profile_confidence confidence: high / medium / low, anything else null
@@ -222,6 +230,7 @@ export function toMatchResponse(payload: unknown): MatchResponse {
   return {
     profile_confidence: profile.filter(isRecord).map(toProfileField),
     clarifying_question: nonEmptyString(payload["clarifying_question"]),
+    clarifying_field: nonEmptyString(payload["clarifying_field"]),
     notice: nonEmptyString(payload["notice"]),
     results: payload["results"].map(toSchemeMatch),
   };

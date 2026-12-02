@@ -66,6 +66,8 @@ export type SchemeMatch = {
 export type MatchResponse = {
   profile_confidence: ProfileConfidence[];
   clarifying_question: string | null;
+  /** The field the question asks about; null for the API's own open question. */
+  clarifying_field: string | null;
   notice: string | null;
   results: SchemeMatch[];
 };

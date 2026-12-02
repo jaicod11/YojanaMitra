@@ -178,7 +178,10 @@ describe("the edit → request flow", () => {
     const earlier: Corrections = { state: "Telangana", bpl_household: null };
     let body: ReturnType<typeof matchRequestBody> | null = null;
     const onUpdate = (changes: Corrections) => {
-      body = matchRequestBody("I am a farmer", "Hindi", "my answer", { ...earlier, ...changes });
+      body = matchRequestBody("I am a farmer", "Hindi", [{ field: "age", text: "52" }], {
+        ...earlier,
+        ...changes,
+      });
     };
     render(<UnderstoodPanel profile={PROFILE} updating={false} onUpdate={onUpdate} />);
 
@@ -192,7 +195,7 @@ describe("the edit → request flow", () => {
     expect(body).toEqual({
       query: "I am a farmer",
       language: "hi",
-      clarification: "my answer",
+      answers: [{ field: "age", text: "52" }],
       corrections: { state: "Telangana", bpl_household: null, occupation: "dairy farmer" },
     });
   });

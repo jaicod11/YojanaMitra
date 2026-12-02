@@ -65,28 +65,37 @@ describe("toMatchResponse: evidence and source", () => {
 });
 
 describe("matchRequestBody", () => {
-  it("leaves out empty clarifications and corrections, as before corrections existed", () => {
+  it("leaves out empty answers and corrections, as before they existed", () => {
     expect(matchRequestBody("I am a farmer", "Hindi")).toEqual({
       query: "I am a farmer",
       language: "hi",
     });
-    expect(matchRequestBody("I am a farmer", "English", "  ", {})).toEqual({
+    expect(
+      matchRequestBody("I am a farmer", "English", [{ field: "state", text: "  " }], {}),
+    ).toEqual({
       query: "I am a farmer",
       language: "en",
     });
   });
 
-  it("sends every correction, removals as null", () => {
+  it("sends every answer with its field, and every correction, removals as null", () => {
     expect(
-      matchRequestBody("I am a farmer", "Telugu", "Telangana", {
-        age: 45,
-        gender: null,
-        bpl_household: true,
-      }),
+      matchRequestBody(
+        "I am a farmer",
+        "Telugu",
+        [
+          { field: "state", text: " Telangana " },
+          { field: null, text: "I have a BPL card" },
+        ],
+        { age: 45, gender: null, bpl_household: true },
+      ),
     ).toEqual({
       query: "I am a farmer",
       language: "te",
-      clarification: "Telangana",
+      answers: [
+        { field: "state", text: "Telangana" },
+        { field: null, text: "I have a BPL card" },
+      ],
       corrections: { age: 45, gender: null, bpl_household: true },
     });
   });

@@ -37,6 +37,11 @@ All changes below live in these files:
 #16 changes `backend/app/main.py` and `scripts/check_match_unchanged.py`
 again, and adds `backend/app/corrections.py`.
 
+#17 changes `backend/app/main.py` and `backend/app/corrections.py`, and adds
+`backend/app/answers.py`.
+
+#18 changes `backend/app/main.py` and `backend/app/corrections.py` again.
+
 No frozen file changed.
 
 This log was compiled from the code and the work sessions, not from git.
@@ -60,7 +65,12 @@ Since then:
 - **#14:** the unit guard, behind `UNIT_GUARD`, off by default;
 - **#15:** a display-only fix to the documents list;
 - **#16:** the person's corrections. They change a status, or what is
-  retrieved, only when the person submits one.
+  retrieved, only when the person submits one;
+- **#17:** up to three follow-up questions, with one-number replies read in
+  code. It can change a status, because more facts reach the matcher.
+- **#18:** the income question's "whole family" and "only my own" choices,
+  and the next field when an asked one still blocks. It can change a status
+  only through answers.
 
 ## Summary
 
@@ -81,6 +91,8 @@ Since then:
 | 13 | Automated tests and CI | **No:** tests and CI only, with no application code changed | The suite itself; a SHA-256 manifest of `data/index`, `data/interim` and `data/gold`, unchanged; `git diff` shows no change under `backend/` or `scripts/` |
 | 14 | Unit guard (`app/unit_guard.py`) | **Only when on.** Drop-only, behind `UNIT_GUARD`, default off. When on, it can move a status to needs_checking, never to eligible or not_eligible | Corpus scan of all 220 cached understandings: 0 drops; a property test over 1,500 generated profiles; `/match` on 98 cached queries, flag off and on, identical apart from #15 |
 | 15 | `split_documents` keeps a number that belongs to a document name | **No:** display only | Corpus scan of 2,062 documents lists: 4 change, 0 lose an item; `/match` on 98 cached queries: 5 responses differ, in their documents lists only |
+| 18 | Whose income, and the next field: the income question offers family and own-income choices whose words the matcher reads; a confirming reply adds its words to the evidence; an asked field that still blocks makes way for the next | **Only through answers:** a reply that states its basis can now decide an income cap, and more questions can be asked (still at most 3) | The choices' words run through the real basis reader in en, hi and te; the real matcher on a family and an individual cap; next-field tests with match stubbed; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: identical |
+| 17 | Follow-up questions (`app/answers.py`): up to 3 rounds, never the same field twice; a one-number reply is read as its field | **Yes:** more facts reach the matcher. Parsed replies enter as corrections (high confidence, the reply as evidence), and other replies go back into the description for understand() | Parser tests on every listed format and the refusals; round logic with understand, match and explain stubbed; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: only the new `clarifying_field` key differs |
 | 16 | Corrections (`app/corrections.py`): the person edits or removes understood fields | **Only when the person submits a correction;** corrected values enter at high confidence. It can change which schemes are retrieved, only when the person corrects state or occupation | A removal property test over 1,500 profiles; conservativeness tests against the matcher; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: 0 unexpected differences, the 742 allowed ones all the two new keys |
 
 Across every step, nothing moves a status upward, and nothing produces
@@ -462,7 +474,9 @@ against which code, and where the scored run's understand outputs came from.
   - #13 added tests and CI;
   - #14 added the unit guard, off by default;
   - #15 is a display-only documents fix;
-  - #16 adds the person's corrections.
+  - #16 adds the person's corrections;
+  - #17 adds up to three follow-up questions;
+  - #18 adds the income choices and the next field.
 
   None of them touches a frozen component.
   - The deployed retrieval mode is still hybrid, although dense scored higher
@@ -789,6 +803,286 @@ against which code, and where the scored run's understand outputs came from.
   - The panel's labels are English only, like the rest of the UI.
   - `bun.lock` was not updated for the new dev dependencies
     (`@testing-library/react`, `@testing-library/dom` and `jsdom`).
+
+## 17. Up to three follow-up questions
+
+- **What** (2026-12-02; uncommitted at the time of writing):
+  - **Rounds:** the single clarifying round is replaced by up to 3
+    follow-up questions per search. No field is asked twice.
+    - **On the first round:** understand()'s own open question (no field)
+      can be asked.
+    - **Otherwise:** the field `select_clarifying_field()` picks, unless it
+      was already asked; then there is no question.
+    - **The response** gains `clarifying_field`, the field asked about (null
+      for the open question or none).
+  - **Requests:** `MatchRequest.answers` is a list of `{field, text}`.
+    - **Limits:** at most 3, counting a `clarification`. More, an unknown
+      field or a blank text gives a 422.
+    - **`clarification`** still works, as one answer with no field, and is
+      appended to the description as before.
+  - **Replies** (`backend/app/answers.py`):
+    - **Read in code:** a reply for `age`, `annual_income_inr`,
+      `land_acres` or `disability_percent` that holds exactly one number.
+      The forms are "52", "52 years", "1.5 lakh", "80,000", "2 acres", "1
+      hectare", Devanagari and Telugu digits, लाख and లక్ష.
+    - **Becomes a correction:** the reply goes through the same
+      `corrections.apply()` as #16, with the reply text as its evidence.
+      There is no second overlay. It gets the same confirmation rule and the
+      same refusal (removing the study level while a class is given is a
+      422). An explicit correction for the same field wins.
+      `corrections.apply()` gained an optional `evidence_for` for this.
+    - **Not read** (left to understand()):
+      - two numbers, or none;
+      - a value out of range, or a fraction for a whole-number field;
+      - a unit that doesn't fit the field (lakh for age, acres for a
+        disability, a percentage for income);
+      - a monthly, weekly or daily income;
+      - a regional land unit (bigha, guntha);
+      - every non-numeric field.
+
+      These replies are appended to the description, as the clarification
+      always was.
+  - **The frontend:**
+    - `MAX_CLARIFY_ROUNDS = 3`, in `src/lib/follow-up.ts`.
+    - Every reply goes with every request, each with its field.
+    - The panel (`src/components/clarify-panel.tsx`) shows "Question N of
+      3".
+    - "Skip" stops the questions for the rest of the search. Before, it hid
+      one question.
+    - The page never shows a question for a field already asked, whatever
+      the response says.
+    - Every follow-up still uses the original search's language.
+- **Why:** the frontend allowed 2 rounds but the backend asked once
+  (PROJECT_STATUS.md §3.2, M3). And a bare "52" or "1.5 lakh" carried no
+  sentence for understand() to read, so the person's answer was often lost.
+- **Evidence:**
+  - **Unchanged without answers:** `/match` was run on the 98 cached queries
+    that need no LLM call, against two baselines saved from the committed
+    code (`f248e1b`) before any change, one with `UNIT_GUARD` off and one
+    with it on. The only allowed path was `clarifying_field`. The results
+    are in the next bullet.
+  - **Result (2026-12-02, `scripts/check_match_unchanged.py --allow
+    clarifying_field`):** baselines saved 2026-11-28 at `f248e1b` with no
+    uncommitted backend or scripts changes.
+    - `UNIT_GUARD` off: 118 cached queries; 98 answered from cache and 20
+      refused (they would need an LLM call). Of the 98 compared, 0 were
+      identical, 98 had only allowed differences and 0 had unexpected
+      differences.
+    - `UNIT_GUARD` on: the same counts (98 compared, 0 unexpected).
+    - Every allowed difference in both runs is `added clarifying_field`
+      (98 times each). No other path changed: results, statuses, reasons,
+      `profile_confidence`, `clarifying_question` and `notice` are
+      identical.
+  - **Tests:**
+    - `tests/backend/test_answers.py`, 60 tests:
+      - every listed format;
+      - the refusals: two numbers, none, out of range, a fraction for age,
+        cross-field units, monthly and daily income, regional land units;
+      - only the four fields;
+      - order and evidence in `split()`;
+      - a parsed reply's evidence weighs what the same words weigh in the
+        description: "1.5 lakh" names no basis, while "our family earns 1.5
+        lakh" names family and "we own 2 acres" names owned;
+      - the confirmation and refusal rules.
+    - `tests/backend/test_followups.py`, 16 tests, with understand, match,
+      explain and phrase_question stubbed:
+      - the open question on round 1 only;
+      - no field twice, and 3 rounds at most;
+      - a 4th answer, or 3 plus a clarification, is a 422;
+      - malformed answers are a 422;
+      - a refine pick is phrased as a refinement;
+      - no answers and `[]` give the same request;
+      - parsed replies reach the matcher at high confidence with the reply
+        as evidence, and aren't appended to the text;
+      - other replies are appended in order;
+      - an explicit correction wins;
+      - a parsed reply is listed as "corrected";
+      - the refusal rules hold with answers.
+    - **vitest:** the round counter, no field twice, the open question only
+      first, Skip, and `clarifying_field` in the adapter. "Question N of 3"
+      and Skip are also tested in jsdom.
+- **Statuses:** **can change a status: more facts reach the matcher.**
+  - **Parsed replies** enter as corrections, at confidence "high", with the
+    reply as evidence. A bare number names no income basis or ownership, so
+    it is no more decisive than the same number typed in the description.
+  - **Other replies** are read by understand(), as a clarification always
+    was.
+  - **No answers:** the question logic is the old one, and only
+    `clarifying_field` is added.
+- **Consequences to know:**
+  - **A bare income reply can't settle a family-income cap.** (#18 adds
+    choices that put "family income" or "my income" into the reply, so a
+    reply that states its basis does settle it. A bare amount still
+    doesn't.) The question
+    asks for the family's income, but the evidence is only what the person
+    typed. So "1.5 lakh" has no basis, and under a family cap it stays
+    unknown; it can't pass or fail it. Income can't then be asked again. To
+    let it count, the question's wording would have to become part of the
+    evidence, which would make a reply more decisive than the same words in
+    the description. That wasn't done.
+  - **When the matcher's pick was already asked, there is no question,** even
+    if another field still blocks. This follows the spec literally. Taking
+    the next-best unasked field would ask more questions. (Changed by #18:
+    the next field that still blocks is asked.)
+  - **A client that still sends `clarification`** sends no field, so it can
+    be asked the same field again. The frontend sends `answers`.
+  - **Cost:** a reply that is appended changes the text, so understand()
+    runs again (1–2 LLM calls). A changed profile changes the explanation
+    prompt (1–2 calls), and a new question is one small call, often cached.
+    A parsed reply skips the understand() call.
+- **Measuring it.** No evaluation was run. No existing command measures
+  rounds 2–3:
+  - **`python scripts/evaluate_e2e.py --split dev`** measures round 1 only:
+    the field picked for each clarify row, next to the gold notes. This
+    change leaves round 1 as it was, so the command would show nothing new.
+  - **Its cost** would be 0 LLM calls. All 20 dev rows have a cached
+    understand-v4.1 result, and the two dev clarify rows that pick a field
+    (gold_082, state; gold_099, occupation, refine) have their question
+    phrasing cached. gold_086 picks none. This was checked from the cache
+    and `e2e_dev_20260922-191512.json`, without running anything.
+  - **What rounds 2–3 need:** scripted replies for the clarify rows. The
+    gold set has none, since a clarify row is one whose answer is missing,
+    and it is frozen, so they would be new dev-only data. The cost for the 3
+    dev clarify rows would be about 6–30 LLM calls, depending on how many
+    replies parse.
+
+## 18. Whose income, and the next field
+
+- **What changed:**
+  - **Income choices (frontend):** when `clarifying_field` is
+    `annual_income_inr`, the clarify panel shows two choices above the
+    answer box, in the original search's language: "Whole family's yearly
+    income" and "Only my own yearly income".
+    - A choice puts its words in front of what is in the box: "1.5 lakh"
+      becomes "family income 1.5 lakh". The other choice replaces them.
+    - The person sees the text and can change it. The box is sent as it
+      stands, so the evidence is exactly the text they sent.
+    - The words alone can't be sent.
+    - Labels and words are in `frontend/src/lib/income-basis.json`, which
+      the page imports and the tests read.
+  - **The words** are forms that `matcher.py`'s basis reader reads. It runs
+    `income_basis()` over the income evidence (`_span()` joins the spans),
+    trying `_FAMILY_BASIS` first and then `_INDIVIDUAL_BASIS`:
+
+    | | Whole family | Only my own |
+    |---|---|---|
+    | en | family income | my income |
+    | hi | परिवार की आय | मेरी आय |
+    | te | కుటుంబ ఆదాయం | నా ఆదాయం |
+
+  - **Forms the reader misses.** Running `income_basis()` on them gives no
+    basis:
+    - en: "my own income". The pattern needs "income" right after "my".
+    - hi: "मेरी अपनी आय", "मेरा वेतन", and "हमारी आय" (our income; English
+      "our" does count as family).
+    - te: "నా సొంత ఆదాయం", "నా ఒక్కరి ఆదాయం", "నా సంపాదన", "నా ఆదాయము",
+      "మా ఆదాయం" (our income) and "మా ఇంటి ఆదాయం".
+
+    So the labels can say "own", but the words never do. matcher.py is
+    frozen, so the reader was not changed.
+  - **A confirming reply adds its words (`corrections.py`).**
+    - Under #17, a parsed reply with the same value understand() had read
+      counted as a confirmation and kept only the extracted evidence. But
+      the income question is a refinement exactly when understand read the
+      amount and no basis, so "family income 1.5 lakh" would have been
+      dropped.
+    - Now a confirming reply's words are added to that evidence
+      (`with_words()`). The matcher reads both, as it would if both were
+      typed in the description.
+    - This applies only to follow-up answers. An explicit correction has no
+      words, and still keeps the extracted evidence alone.
+  - **The next field (`main.py`).** When the field
+    `select_clarifying_field()` picks was already asked, it is called again
+    on a copy of the matches (`unasked_matches()`, a deep copy) with the
+    asked fields removed from each scheme's `blocking_fields`.
+    - The 3-round cap and the 0.5 minimum score are unchanged. Below the
+      minimum there is no question.
+    - The matches themselves are not changed; the results are built from
+      them.
+    - matcher.py is not edited.
+- **Why:** two of #17's consequences.
+  - A bare income reply couldn't settle a family-income cap.
+  - An asked field that still blocked ended the questions, even when
+    another field blocked.
+- **Evidence:**
+  - **Unchanged without answers:** `/match` was run on the 98 cached queries
+    that need no LLM call, against two baselines saved from the working
+    tree (with #17) before any change, with `UNIT_GUARD` off and on, and
+    with no allowed paths.
+  - **Result (2026-12-02, `scripts/check_match_unchanged.py`, no
+    `--allow`):** baselines saved 2026-12-02 at `f248e1b` plus the
+    uncommitted #17 changes.
+    - `UNIT_GUARD` off: 118 cached queries; 98 answered from cache and 20
+      refused (they would need an LLM call). All 98 compared were
+      **identical**: 0 allowed and 0 unexpected differences.
+    - `UNIT_GUARD` on: the same (98 identical).
+  - **The words, checked against the real reader:**
+    `tests/backend/test_income_basis.py` reads `income-basis.json` and runs
+    every choice through `income_basis()` and `answers.parse()`. Amounts are
+    over and under the cap, in each language's digits ("१.५ लाख",
+    "౮౦,౦౦౦"). The missed forms above are pinned as reading no basis.
+  - **The real matcher, on fixture schemes** (a 1,00,000 family cap, and an
+    individual cap added in the test), through `answers.split()` and
+    `corrections.apply()`:
+    - family income over a family cap: **fail**, so not_eligible; under:
+      **pass**. In all three languages.
+    - own income over a family cap: **fail** (the matcher's rule: one
+      person's income alone is over); under: **unknown**, and income is
+      not asked again (the basis is known).
+    - own income under an individual cap: pass; over: fail.
+    - family income under an individual cap: pass; over: unknown.
+    - a bare amount: **unknown**, still blocking as a refinement.
+    - a reply repeating the amount understand read without a basis, now
+      with "family income": fail. A bare reply keeps the basis the
+      description gave.
+    - through `/match` with understand, retrieval and explain stubbed: the
+      refinement question, then not_eligible after "family income 1.5
+      lakh".
+  - **The next field:** `tests/backend/test_followups.py` with match
+    stubbed:
+    - an asked field that still blocks makes way for the next one;
+    - the 0.5 minimum (1/3 asks nothing, 1/2 asks);
+    - the 3-round cap;
+    - the next field phrased by its own kind;
+    - the pick running on a copy that leaves the matches unchanged.
+
+    `test_main.py`'s round-2 test now expects the tied field (state)
+    instead of no question.
+  - **vitest:**
+    - the choices show only for the income question, in the search's
+      language;
+    - a choice puts its words in the box, and switching replaces them;
+    - the text sent is the box's text;
+    - the words alone can't be sent;
+    - the table has both choices for every UI language.
+- **Statuses:** **can change a status only through answers.**
+  - **Income:** a reply with the family or own-income words can now decide
+    an income cap: fail over it, or pass under a family cap with family
+    income. Before, the same bare reply left it unknown.
+  - **A confirming reply** adds facts the person typed; it never removes
+    any. If the reply and the description disagree ("our family" in the
+    description, "my income" in the reply), the reader takes family first,
+    as it would with both in the description.
+  - **The next field:** more questions can be asked (still at most 3). A
+    status changes only through the answers to them.
+  - **No answers:** nothing changes (see the result above).
+- **Consequences to know:**
+  - **The Hindi and Telugu labels are my translations.** The words that are
+    sent were checked against the reader; the labels are only shown. A
+    native speaker should check them.
+  - **Words the person changes** may stop being read: "my own income 1.5
+    lakh" reads as no basis, and the panel then shows neither choice as
+    chosen.
+  - **A monthly amount with the words** ("family income 10,000 a month")
+    doesn't parse. It is appended for understand() to read, as in #17.
+  - **Cost:** the next field is one more small `phrase_question()` call,
+    often cached. Nothing else changes.
+- **Measuring it.** No evaluation was run.
+  `python scripts/evaluate_e2e.py --split dev` still measures round 1 only,
+  which this change leaves alone (0 LLM calls). None of the 3 dev clarify
+  rows picks income (gold_082 state, gold_099 occupation, gold_086 none),
+  so the income choices can't be measured on dev without new scripted
+  replies, as in #17.
 
 ## Known gaps
 

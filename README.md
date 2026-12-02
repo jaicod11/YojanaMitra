@@ -133,8 +133,46 @@ or unknown:
   at least one condition about the person passed.
 
 When missing details block the top results, the matcher picks the single
-field most worth asking about, and the person sees it as a clarifying
-question.
+field most worth asking about, and the person sees it as a follow-up
+question. **There are up to three follow-ups per search, and none asks about
+a field already asked.**
+- **The open question first:** when the description says almost nothing,
+  the first question can be understanding's own open question.
+- **A reply to a number question is read in code:** for age, income, land
+  or disability, a reply with exactly one number becomes that field's value
+  (`backend/app/answers.py`).
+  - **What it reads:** "52", "52 years", "1.5 lakh", "80,000", "2 acres",
+    "1 hectare", Devanagari or Telugu digits, लाख and లక్ష.
+  - **What happens next:** the value goes through the same overlay as a
+    correction, with the reply as its evidence. It weighs exactly what those
+    words would weigh in the description.
+- **Every other reply** is added to the description and read again, as a
+  single clarifying answer always was. That includes a number reply that
+  doesn't parse (two numbers, a monthly figure, a regional land unit).
+- **When a reply doesn't settle its field,** that field isn't asked again.
+  The matcher picks again with the fields already asked left out, so the
+  next field that still blocks is asked. The same 0.5 minimum applies, so
+  if nothing else reaches it, there is no question.
+- **Whose income:** the income question shows two choices above the answer
+  box, in the search's language: "Whole family's yearly income" and "Only my
+  own yearly income". A choice puts its words in front of the amount, where
+  the person sees them before sending: "family income 1.5 lakh", "मेरी आय
+  80,000", "కుటుంబ ఆదాయం 1.5 లక్ష". The matcher reads the basis from those
+  words:
+  - a family income over a family cap rules the scheme out, and under it
+    passes;
+  - one's own income over a family cap rules it out too; under it, the
+    scheme stays to check;
+  - a bare "1.5 lakh" names no basis, so the scheme stays to check.
+
+  The words are the forms the matcher reads. It doesn't read "my own
+  income", "मेरी अपनी आय" or "నా సొంత ఆదాయం", so the box gets "my income",
+  "मेरी आय" and "నా ఆదాయం".
+- **A reply that repeats the amount** understanding already read adds its
+  words to that evidence, as if both had been typed in the description. So
+  "family income 1.5 lakh" settles an income that was read without a basis.
+- **The page:** it shows "Question 2 of 3", and "Skip" stops the questions
+  for the rest of the search.
 
 **4. Generate: cite or abstain.** A second LLM call explains the top 5
 results that aren't ruled out, in the person's language. Every citation's
@@ -186,7 +224,11 @@ one "Update results" button re-runs the search with all of them
 **API and frontend.** FastAPI's `POST /match` takes:
 - `query`: the description;
 - `language`;
-- `clarification`: optional, the answers to clarifying questions;
+- `answers`: optional, the replies to follow-up questions so far, at most 3.
+  Each is `{field, text}`: the field the question asked about (`null` for
+  the open question) and what the person typed;
+- `clarification`: optional, the older single reply. It still works, and
+  counts as one answer with no field;
 - `corrections`: optional, `{field: value}`. A value sets a field, and `null`
   removes it. Only the 15 editable fields are accepted, each with its type
   and range; anything else gives a 422.
@@ -207,7 +249,9 @@ It also returns `profile_confidence`, one entry per understood field:
 A removed field is listed with a `null` value. With no corrections, the
 response is what it was before corrections existed, plus those two keys.
 
-It also returns the clarifying question, when one is needed. The documents list is split from the scheme
+It also returns the follow-up question, when one is needed, and
+`clarifying_field`: the field it asks about, or `null` for the open
+question. The page sends that field back with the reply. The documents list is split from the scheme
 page's documents text in code. A number that belongs to a document's name,
 such as "class 12", "Form 14" or "Annexure 1", stays with it. When the person
 names a scheme the corpus doesn't contain, it adds a notice saying so instead
@@ -622,6 +666,23 @@ cd frontend && npm run typecheck     # tsc --noEmit
   - the frontend's copy of the allowlist matches the backend's;
   - through the API: corrections reach the matcher, a request with no
     corrections is unchanged, and invalid ones get a 422.
+- **Follow-ups:**
+  - the reply parser, on every supported format and on the replies it must
+    refuse (two numbers, none, out of range, a unit that doesn't fit);
+  - with understand, match and explain stubbed: the round limit, a fourth
+    answer refused with a 422, no field asked twice, the open question only
+    first, and parsed replies reaching the matcher as corrections;
+  - the next field: an asked field that still blocks makes way for the
+    next one, the 0.5 minimum and the three-round limit still hold, and the
+    pick runs on a copy of the matches;
+  - whose income: the words in the page's own table
+    (`frontend/src/lib/income-basis.json`) are read by the real matcher as
+    family and as own income, in English, Hindi and Telugu; through the
+    real matcher, a family income over a family cap fails and under it
+    passes, one's own income behaves as the matcher defines, and a bare
+    amount stays unknown;
+  - in the frontend: "Question N of 3", Skip, and the income choices
+    putting their words into the box.
 - **The unit guard:**
   - each rule, in English, Hindi and Telugu;
   - that it works on a copy;

@@ -182,7 +182,7 @@ def test_match_without_any_provider_still_answers(fake_llm, retriever):
     assert bocw["documents"] == ["Registration card", "Bonafide certificate of the child"]
 
 
-def test_match_asks_the_matchers_question_and_not_again_after_an_answer(fake_llm, retriever):
+def test_match_asks_the_matchers_question_then_the_next_field_after_an_answer(fake_llm, retriever):
     retriever("fx-farmer-support", "fx-bocw-education")
     nearly_empty = {**UNDERSTOOD, "profile": {**dict.fromkeys(PROFILE_KEYS), "other_facts": []},
                     "confidence": {}, "evidence": {}}
@@ -193,14 +193,31 @@ def test_match_asks_the_matchers_question_and_not_again_after_an_answer(fake_llm
     # occupation and state both block rank 1 and rank 2 (score 1.5); the tie goes to the first name.
     assert "what work they do" in fake_llm.prompts[-1]
 
-    # Only understand() is called again: explain()'s prompt is unchanged (the profile is still empty), so its
-    # answer comes from the generate cache, and no question is asked once the person has answered one.
+    assert first.clarifying_field == "occupation"
+
+    # The reply names its field. Occupation isn't numeric, so the reply is appended to the query and only
+    # understand() runs again (explain()'s prompt is unchanged, so its answer is cached). The matcher still
+    # picks occupation, but it was already asked, so it picks again without it: state, the field tied with it.
     calls = len(fake_llm.prompts)
-    fake_llm.answer(nearly_empty)
-    second = match_schemes(MatchRequest(query="I need help.", language="en", clarification="Telangana"))
-    assert second.clarifying_question is None
-    assert len(fake_llm.prompts) == calls + 1
-    assert "I need help. Telangana" in fake_llm.prompts[-1]      # the answer is appended to the query
+    fake_llm.answer(nearly_empty, {"question": "Which state do you live in?"})
+    second = match_schemes(MatchRequest(query="I need help.", language="en",
+                                        answers=[{"field": "occupation", "text": "I sell vegetables"}]))
+    assert (second.clarifying_question, second.clarifying_field) == ("Which state do you live in?", "state")
+    assert len(fake_llm.prompts) == calls + 2
+    assert "I need help. I sell vegetables" in fake_llm.prompts[-2]      # appended to the query
+    assert "which state they live in" in fake_llm.prompts[-1]
+
+
+def test_a_clarification_is_one_answer_with_no_field(fake_llm, retriever):
+    """The older `clarification` still works, and counts as a round. It names no field, so a client
+    that sends it can be asked the same field again; the frontend sends `answers` instead."""
+    retriever("fx-farmer-support", "fx-bocw-education")
+    nearly_empty = {**UNDERSTOOD, "profile": {**dict.fromkeys(PROFILE_KEYS), "other_facts": []},
+                    "confidence": {}, "evidence": {}}
+    fake_llm.answer(nearly_empty, {"schemes": []}, {"schemes": []}, {"question": "What work do you do?"})
+    response = match_schemes(MatchRequest(query="I need help.", language="en", clarification="Telangana"))
+    assert "I need help. Telangana" in fake_llm.prompts[0]                 # appended, as it always was
+    assert (response.clarifying_question, response.clarifying_field) == ("What work do you do?", "occupation")
 
 
 HECTARE_TEXT = "I am a farmer in Andhra Pradesh. I am 40 years old and I own 2 hectares."

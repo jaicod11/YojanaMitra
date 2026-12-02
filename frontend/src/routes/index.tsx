@@ -24,8 +24,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ClarifyPanel } from "@/components/clarify-panel";
 import { UnderstoodPanel } from "@/components/understood-panel";
 import { ApiError, fetchMatches } from "@/lib/api";
+import { nextFollowUp, type Answer, type FollowUp } from "@/lib/follow-up";
 import type { Corrections } from "@/lib/profile-fields";
 import {
   LANGUAGES,
@@ -49,15 +51,13 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
-/** Clarifying questions answered per search before we stop asking. */
-const MAX_CLARIFY_ROUNDS = 2;
 /** How long a request runs before the loading message says it can take a while. */
 const SLOW_AFTER_MS = 15_000;
 
 type MatchVariables = {
   query: string;
   language: Language;
-  clarification?: string;
+  answers?: Answer[];
   corrections?: Corrections;
 };
 
@@ -65,13 +65,15 @@ function Index() {
   const [query, setQuery] = useState("");
   const [language, setLanguage] = useState<Language>("English");
   // The description and language the person searched with. They stay the
-  // same for every later request; answers travel separately as
-  // `clarification`, and fixes to what was understood as `corrections`.
+  // same for every later request; follow-up replies travel separately as
+  // `answers`, and fixes to what was understood as `corrections`.
   const [originalQuery, setOriginalQuery] = useState("");
   const [searchLanguage, setSearchLanguage] = useState<Language>("English");
-  const [answers, setAnswers] = useState<string[]>([]);
+  // Every follow-up reply so far, each with the field its question asked about.
+  const [answers, setAnswers] = useState<Answer[]>([]);
   const [answer, setAnswer] = useState("");
-  const [questionSkipped, setQuestionSkipped] = useState(false);
+  // "Skip": no more follow-up questions for this search.
+  const [stopAsking, setStopAsking] = useState(false);
   // Every correction sent so far, in React state only; never stored.
   const [corrections, setCorrections] = useState<Corrections>({});
   const [response, setResponse] = useState<MatchResponse | null>(null);
@@ -79,19 +81,18 @@ function Index() {
   const [responseVersion, setResponseVersion] = useState(0);
 
   const mutation = useMutation({
-    mutationFn: ({ query, language, clarification, corrections }: MatchVariables) =>
-      fetchMatches(query, language, clarification, corrections),
+    mutationFn: ({ query, language, answers, corrections }: MatchVariables) =>
+      fetchMatches(query, language, answers, corrections),
     onSuccess: (data) => {
       setResponse(data);
-      setQuestionSkipped(false);
       setResponseVersion((version) => version + 1);
     },
   });
 
   /** The original description and language, with every answer and correction so far. */
-  function followUp(nextAnswers: string[], nextCorrections: Corrections): MatchVariables {
+  function followUp(nextAnswers: Answer[], nextCorrections: Corrections): MatchVariables {
     const variables: MatchVariables = { query: originalQuery, language: searchLanguage };
-    if (nextAnswers.length > 0) variables.clarification = nextAnswers.join(" ");
+    if (nextAnswers.length > 0) variables.answers = nextAnswers;
     if (Object.keys(nextCorrections).length > 0) variables.corrections = nextCorrections;
     return variables;
   }
@@ -106,19 +107,24 @@ function Index() {
     setSearchLanguage(language);
     setAnswers([]);
     setAnswer("");
-    setQuestionSkipped(false);
+    setStopAsking(false);
     setCorrections({});
     setResponse(null);
     mutation.mutate({ query: description, language });
   }
 
+  // The question on screen, if any: at most MAX_CLARIFY_ROUNDS per search,
+  // never a field already asked, none after Skip, none while a request runs.
+  const current = mutation.isPending ? null : nextFollowUp(response, answers, stopAsking);
+
   function submitAnswer(event: FormEvent) {
     event.preventDefault();
     const text = answer.trim();
-    if (!text) return;
-    // Every answer so far goes with the original description, so a second
-    // round does not lose the first answer; so do the corrections.
-    const next = [...answers, text];
+    if (!text || !current) return;
+    // Every answer so far goes with the original description, each with the
+    // field its question asked about, so no field is asked twice; so do the
+    // corrections.
+    const next = [...answers, { field: current.field, text }];
     setAnswers(next);
     setAnswer("");
     mutation.mutate(followUp(next, corrections));
@@ -142,17 +148,10 @@ function Index() {
     setOriginalQuery("");
     setAnswers([]);
     setAnswer("");
-    setQuestionSkipped(false);
+    setStopAsking(false);
     setCorrections({});
     setResponse(null);
   }
-
-  // A question is shown above the results it came with, at most
-  // MAX_CLARIFY_ROUNDS times per search; after that the results stand as they are.
-  const question =
-    response?.clarifying_question && answers.length < MAX_CLARIFY_ROUNDS && !questionSkipped && !mutation.isPending
-      ? response.clarifying_question
-      : null;
 
   return (
     <main className="min-h-screen bg-background">
@@ -163,11 +162,12 @@ function Index() {
       {response && (
         <ResultsScreen
           response={response}
-          question={question}
+          followUp={current}
+          language={searchLanguage}
           answer={answer}
           setAnswer={setAnswer}
           onAnswer={submitAnswer}
-          onSkip={() => setQuestionSkipped(true)}
+          onSkip={() => setStopAsking(true)}
           updating={mutation.isPending}
           slow={slow}
           error={mutation.isPending ? null : error}
@@ -308,7 +308,10 @@ const statusOrder: Record<SchemeMatch["status"], number> = {
 
 type ResultsScreenProps = {
   response: MatchResponse;
-  question: string | null;
+  /** The follow-up question to show, or null. */
+  followUp: FollowUp | null;
+  /** The original search's language; the follow-up's income choices use it. */
+  language: Language;
   answer: string;
   setAnswer: (value: string) => void;
   onAnswer: (event: FormEvent) => void;
@@ -325,7 +328,8 @@ type ResultsScreenProps = {
 
 function ResultsScreen({
   response,
-  question,
+  followUp,
+  language,
   answer,
   setAnswer,
   onAnswer,
@@ -388,7 +392,16 @@ function ResultsScreen({
         </div>
       )}
 
-      {question && <ClarifyPanel question={question} answer={answer} setAnswer={setAnswer} onAnswer={onAnswer} onSkip={onSkip} />}
+      {followUp && (
+        <ClarifyPanel
+          followUp={followUp}
+          language={language}
+          answer={answer}
+          setAnswer={setAnswer}
+          onAnswer={onAnswer}
+          onSkip={onSkip}
+        />
+      )}
 
       <UnderstoodPanel
         key={responseVersion}
@@ -428,32 +441,6 @@ function ErrorBanner({ error, onRetry }: { error: ApiError; onRetry: () => void 
       </div>
       <Button variant="hero" size="lg" onClick={onRetry} className="shrink-0">Try again</Button>
     </div>
-  );
-}
-
-function ClarifyPanel({ question, answer, setAnswer, onAnswer, onSkip }: {
-  question: string;
-  answer: string;
-  setAnswer: (value: string) => void;
-  onAnswer: (event: FormEvent) => void;
-  onSkip: () => void;
-}) {
-  return (
-    <form onSubmit={onAnswer} className="mt-6 rounded-lg border border-primary/40 bg-card p-5 sm:p-6">
-      <p className="text-sm font-semibold text-primary">One quick question</p>
-      <label htmlFor="clarify-answer" className="mt-2 block text-xl font-semibold leading-8 text-card-foreground">{question}</label>
-      <Textarea
-        id="clarify-answer"
-        value={answer}
-        onChange={(event) => setAnswer(event.target.value)}
-        className="mt-4 min-h-24 bg-surface p-4 text-base"
-      />
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="hero" size="lg" disabled={!answer.trim()}>Update results</Button>
-        <Button type="button" variant="ghost" size="lg" onClick={onSkip}>Skip this question</Button>
-        <p className="text-sm text-muted-foreground">Your answer is added to what you told us, and the results below are checked again.</p>
-      </div>
-    </form>
   );
 }
 

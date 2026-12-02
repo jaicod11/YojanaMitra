@@ -19,7 +19,10 @@ changed.
     corrected income as basis unknown and corrected land as ownership
     unknown. A correction can therefore never be more decisive than the same
     number typed without "our family" or "I own": income over a cap and land
-    over a limit come out unknown, not fail.
+    over a limit come out unknown, not fail. A follow-up answer that
+    app/answers.py parses is a correction too, applied by this same apply().
+    Its evidence is the answer text the person typed, so it weighs exactly
+    what those words would weigh in the description.
   - A value equal to the extracted one, compared after normalising (state
     case, 150000 vs 150000.0, an occupation's case and spacing), is a
     confirmation. It keeps the extracted evidence, so a confirmed "our
@@ -144,13 +147,30 @@ def same_value(key, extracted, corrected):
     return False
 
 
-def apply(understood, corrections):
+def with_words(evidence, words):
+    """understand()'s evidence for a field (one span, a list, or none) with
+    the person's reply added as one more span. The matcher joins the spans,
+    so it reads both, as it would if both were in the description."""
+    spans = [s for s in (evidence if isinstance(evidence, list) else [evidence]) if isinstance(s, str) and s.strip()]
+    if not spans:
+        return words
+    return spans if words in spans else [*spans, words]
+
+
+def apply(understood, corrections, evidence_for=None):
     """(a copy of understood with the corrections applied, what was done).
 
     corrections must already be validated. What was done maps each field to
     "set" (a new value), "confirmed" (the extracted value, normalised) or
     "removed". Raises CorrectionConflict for a removal that could make a
-    result more decisive (see the module docstring)."""
+    result more decisive (see the module docstring).
+
+    evidence_for gives a set value's evidence when the person's own words
+    exist: a parsed follow-up answer (app/answers.py) carries the answer text
+    they typed. That makes it exactly as decisive as the same words typed in
+    the description. Any other set value carries CORRECTED_EVIDENCE. When an
+    answer confirms the extracted value, its words are added to the extracted
+    evidence (see with_words) rather than replacing it, for the same reason."""
     out = copy.deepcopy(understood)
     profile = out.setdefault("profile", {})
     confidence = out.setdefault("confidence", {})
@@ -167,8 +187,13 @@ def apply(understood, corrections):
             continue
         if same_value(key, profile.get(key), value):
             done[key] = "confirmed"                    # keeps the extracted evidence
+            if words := (evidence_for or {}).get(key):
+                # A reply that confirms the value adds its words to that
+                # evidence, so the basis it states ("family income 1.5 lakh")
+                # is read as if both had been typed in the description.
+                evidence[key] = with_words(evidence.get(key), words)
         else:
-            evidence[key] = CORRECTED_EVIDENCE
+            evidence[key] = (evidence_for or {}).get(key) or CORRECTED_EVIDENCE
             evidence_en.pop(key, None)
             done[key] = "set"
         profile[key] = value
