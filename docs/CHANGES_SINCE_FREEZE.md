@@ -809,6 +809,9 @@ against which code, and where the scored run's understand outputs came from.
   - The panel's labels are English only, like the rest of the UI.
   - `bun.lock` was not updated for the new dev dependencies
     (`@testing-library/react`, `@testing-library/dom` and `jsdom`).
+    **Resolved 2026-12-02:** `bun install` brought `bun.lock` up to date,
+    vitest included. It passes `bun install --frozen-lockfile`, and no
+    existing package changed version.
 
 ## 17. Up to three follow-up questions
 
