@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { UnderstoodPanel } from "@/components/understood-panel";
+import { DERIVED_NOTE, UnderstoodPanel } from "@/components/understood-panel";
 import { matchRequestBody } from "@/lib/api";
 import type { Corrections } from "@/lib/profile-fields";
 import type { ProfileConfidence } from "@/lib/scheme-matches";
@@ -62,6 +62,48 @@ describe("what the panel shows", () => {
     expect(row("State").getByText("You told us")).toBeTruthy();
     expect(row("Below poverty line (BPL)").getByText("You removed this")).toBeTruthy();
     expect(row("Below poverty line (BPL)").getByText("Not given")).toBeTruthy();
+  });
+
+  it("says an age was worked out from the date of birth, and quotes the date", () => {
+    renderPanel({
+      profile: [
+        {
+          field: "age",
+          value: 39,
+          confidence: "high",
+          evidence: "born on 11 November 1987",
+          source: "derived",
+        },
+      ],
+    });
+    const age = row("Age");
+    expect(age.getByText("39")).toBeTruthy();
+    // <q> draws the quote marks, so they aren't in the text.
+    expect(age.getByText(/Worked out from your date of birth/).textContent).toBe(
+      `${DERIVED_NOTE}: born on 11 November 1987`,
+    );
+    expect(age.queryByText(/From your words:/)).toBeNull();
+    expect(age.getByText("born on 11 November 1987").tagName).toBe("Q");
+  });
+
+  it("lets a derived age be edited like any other field", () => {
+    const onUpdate = renderPanel({
+      profile: [
+        {
+          field: "age",
+          value: 39,
+          confidence: "low",
+          evidence: "DOB: 05/06/1987",
+          source: "derived",
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Edit Age" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Age" }), { target: { value: "38" } });
+    fireEvent.click(screen.getByRole("button", { name: "Done editing Age" }));
+    expect(row("Age").getByText(/Update your results to use it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Update results with your changes" }));
+    expect(onUpdate).toHaveBeenCalledWith({ age: 38 });
   });
 
   it("gives every control an accessible name", () => {

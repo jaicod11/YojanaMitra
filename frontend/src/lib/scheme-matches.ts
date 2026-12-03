@@ -25,8 +25,10 @@ export type ProfileConfidence = {
   /** The person's own words this field came from, or null (a corrected
    * field, or no span in their own text). */
   evidence: string | null;
-  /** "corrected" when the person set or removed it. */
-  source: "extracted" | "corrected";
+  /** "corrected" when the person set or removed it; "derived" when the API
+   * worked it out from their words (an age from their date of birth, with
+   * the date as evidence). */
+  source: "extracted" | "corrected" | "derived";
 };
 
 export type Status = "eligible" | "needs_checking" | "not_eligible";

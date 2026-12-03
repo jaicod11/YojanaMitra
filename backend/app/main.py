@@ -66,9 +66,16 @@ Everything this module adds sits outside the frozen components
   never more decisive than the same number typed in the description; null
   removes a field. A changed or removed state or occupation adds a line to
   the retrieval query. With no corrections, nothing here changes
+- date of birth (app/dob.py, off unless DOB_AGE=1): after the unit guard,
+  an empty age is worked out from a date of birth in the description (with
+  a birth cue in its sentence and no relative named there), and a date
+  replying to the age question counts as an age (app/answers.py). An
+  ambiguous day/month order that changes the age gives confidence "low",
+  which the matcher never uses. Before the corrections, so an explicit one
+  wins
 - profile_confidence carries, per field, the words it came from (evidence,
   when they occur in what the person wrote) and whether the person corrected
-  it (source)
+  it or code worked it out (source)
 
 CORS: the browser calls POST /match directly, so the frontend's origin must be
 listed in ALLOWED_ORIGINS (see .env.example).
@@ -98,6 +105,7 @@ from uvicorn.logging import DefaultFormatter
 
 from app import answers as answers_module
 from app import corrections as corrections_module
+from app import dob
 from app import generate
 from app import matcher as matcher_module
 from app import unit_guard
@@ -455,8 +463,10 @@ class ProfileField(BaseModel):
     # so a translation is never shown as the person's own words.
     evidence: str | None = None
     # "corrected" when the person set or removed it (a removed field has a
-    # null value), "extracted" otherwise.
-    source: Literal["extracted", "corrected"] = "extracted"
+    # null value); "derived" when code worked it out from their words (an age
+    # from a date of birth, app/dob.py, with the date as evidence);
+    # "extracted" otherwise.
+    source: Literal["extracted", "corrected", "derived"] = "extracted"
 
 
 class Check(BaseModel):
@@ -562,10 +572,12 @@ def health():
 def match_schemes(request: MatchRequest):
     language = request.language if request.language in LANGUAGES else "en"
     # Follow-up answers (app/answers.py): a numeric field's reply that parses
-    # becomes a correction with the reply as its evidence; every other reply is
+    # becomes a correction with the reply as its evidence; with DOB_AGE on, so
+    # does a date of birth replying to the age question. Every other reply is
     # appended to the description, as the clarification always was.
     answer_list = request.answer_list()
-    from_answers, answer_evidence, answer_texts = answers_module.split(answer_list)
+    from_answers, answer_evidence, answer_texts, answer_derived = answers_module.split(
+        answer_list, dates=dob.enabled())
     text = request.query.strip()
     if answer_texts:
         text = f"{text} {' '.join(answer_texts)}"
@@ -578,6 +590,16 @@ def match_schemes(request: MatchRequest):
     if unit_guard.enabled():
         # Drop-only, on a copy; off unless UNIT_GUARD=1 (app/unit_guard.py).
         u, _drops = unit_guard.apply(u)
+    # The fields worked out in code rather than extracted or corrected
+    # (profile_confidence source "derived").
+    derived = set()
+    if dob.enabled():
+        # An empty age from a date of birth in the description, on a copy;
+        # off unless DOB_AGE=1, and before the corrections, so an explicit
+        # one always wins (app/dob.py).
+        u, reading = dob.apply(u, text)
+        if reading:
+            derived.add("age")
     # The person's corrections, after the guard, so a correction can restore a
     # field the guard dropped. On a copy; only when the request carries some
     # (app/corrections.py). Parsed answers are corrections too, applied in the
@@ -587,10 +609,12 @@ def match_schemes(request: MatchRequest):
     merged = {**from_answers, **explicit}
     if merged:
         evidence_for = {f: answer_evidence[f] for f in from_answers if f not in explicit}
+        confidence_for = {f: c for f, c in answer_derived.items() if f not in explicit}
         try:
-            u, corrected = corrections_module.apply(u, merged, evidence_for)
+            u, corrected = corrections_module.apply(u, merged, evidence_for, confidence_for)
         except corrections_module.CorrectionConflict as e:
             raise HTTPException(status_code=422, detail=str(e)) from None
+        derived = (derived - set(corrected)) | set(confidence_for)
     profile = u["profile"]
     facts = profile.get("other_facts") or []
     query_en = u["search_query_en"] or text
@@ -650,11 +674,15 @@ def match_schemes(request: MatchRequest):
             checks=checks,
         ))
 
+    # A derived field's evidence may be in a reply, so it is checked against
+    # everything the person wrote.
+    written = " ".join([request.query.strip(), *(a["text"].strip() for a in answer_list)])
     return MatchResponse(
         profile_confidence=[
             ProfileField(field=k, value=profile[k], confidence=u["confidence"].get(k),
-                         evidence=None if k in corrected else shown_evidence(u["evidence"].get(k), text),
-                         source="corrected" if k in corrected else "extracted")
+                         evidence=(shown_evidence(u["evidence"].get(k), written) if k in derived
+                                   else None if k in corrected else shown_evidence(u["evidence"].get(k), text)),
+                         source="derived" if k in derived else "corrected" if k in corrected else "extracted")
             for k in PROFILE_KEYS if profile.get(k) not in (None, []) or corrected.get(k) == "removed"],
         clarifying_question=question,
         clarifying_field=question_field,

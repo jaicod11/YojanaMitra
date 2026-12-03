@@ -77,6 +77,8 @@ Since then:
   cannot change a status.
 - **#20:** the row that says why a card needs checking when none of its
   checks does. Display only; it cannot change a status.
+- **#21:** an age worked out from a date of birth when understand() left it
+  empty. Behind `DOB_AGE`, default off; it can change a status only when on.
 
 ## Summary
 
@@ -97,6 +99,7 @@ Since then:
 | 13 | Automated tests and CI | **No:** tests and CI only, with no application code changed | The suite itself; a SHA-256 manifest of `data/index`, `data/interim` and `data/gold`, unchanged; `git diff` shows no change under `backend/` or `scripts/` |
 | 14 | Unit guard (`app/unit_guard.py`) | **Only when on.** Drop-only, behind `UNIT_GUARD`, default off. When on, it can move a status to needs_checking, never to eligible or not_eligible | Corpus scan of all 220 cached understandings: 0 drops; a property test over 1,500 generated profiles; `/match` on 98 cached queries, flag off and on, identical apart from #15 |
 | 15 | `split_documents` keeps a number that belongs to a document name | **No:** display only | Corpus scan of 2,062 documents lists: 4 change, 0 lose an item; `/match` on 98 cached queries: 5 responses differ, in their documents lists only |
+| 21 | Date of birth → age (`app/dob.py`): an empty age is worked out from a date of birth with a birth cue in its sentence and no relative named there, or from a date replying to the age question; low confidence when the day/month order changes the age. Shown as "derived" | **Only when on.** Behind `DOB_AGE`, default off. When on, a filled age reaches the matcher: high confidence can turn unknown age checks into passes or fails; low confidence can't fail a condition | 93 tests (every format, leap day, birthdays, ambiguity, cues and relatives, `/match` precedence, flag off unchanged) and a property test; corpus scan of 121 cached v4.1 understandings: 2 with an empty age and a date, neither cued, so nothing filled; `/match` on 101 cached queries against baselines saved from `43ec4b6` before the change, guard off and on, `DOB_AGE` off and on: all identical |
 | 20 | The why-row: a needs_checking scheme that no typed condition explains gets one more decisive "Couldn't check" row naming the path that set the status (`no_checkable_rules`, `nothing_about_you`, `registration_gate`, `other_condition`, `stricter_limit`); the invariant that every needs_checking card has a decisive non-pass row and every not_eligible card a fail | **No: display only.** Built after the status is set, from data the pipeline already has, which it only reads; nothing reads it | API tests for each path on fixture schemes; the invariant checked on every `/match` response the tests build; `/match` on 101 cached queries, flag off and on, against baselines saved from `c1a6b4a` before the change: only rows appended to `results[i].checks`, on exactly the 62 results that broke the invariant, and none breaks it now |
 | 19 | Each card's checks (`Result.checks`, "How we checked this"): every typed condition the matcher evaluated, with the person's value and the scheme's own rule text | **No: display only.** Built after the status is set, from conditions that are only read; nothing reads it | API tests with the real matcher on fixture schemes (order, values, rule text, with and without checks identical); `/match` on 101 cached queries, flag off and on, against baselines saved from `ee257c2` before the change: only `results[i].checks` added |
 | 18 | Whose income, and the next field: the income question offers family and own-income choices whose words the matcher reads; a confirming reply adds its words to the evidence; an asked field that still blocks makes way for the next | **Only through answers:** a reply that states its basis can now decide an income cap, and more questions can be asked (still at most 3) | The choices' words run through the real basis reader in en, hi and te; the real matcher on a family and an individual cap; next-field tests with match stubbed; `/match` on 98 cached queries, flag off and on, against baselines saved before the change: identical |
@@ -1327,6 +1330,9 @@ against which code, and where the scored run's understand outputs came from.
     and the two tests that switch checks or the row off on purpose. The
     fixture was itself checked: with `status_check` switched off for the
     whole suite, it fails all 11 tests that reach these paths.
+    **Changed in #21:** the follow-up tests no longer opt out. Their stub
+    now returns the real matcher's shapes, so only the two switch-off tests
+    still do.
   - `test_checks.py`'s no-record test now expects the
     `no_checkable_rules` row instead of no checks.
   - **vitest** (6 more tests, and the labels test extended to the five
@@ -1351,6 +1357,203 @@ against which code, and where the scored run's understand outputs came from.
     "other fact".
 - **Measuring it:** nothing to measure on the gold set: no status changes.
   No evaluation was run.
+
+## 21. Date of birth → age (`backend/app/dob.py`, behind `DOB_AGE`)
+
+- **The gap:** frozen understand-v4.1 extracts an age only when the person
+  states one. "I was born on 11 November 1987" leaves the age null, so every
+  age condition stays unknown. understand.py is unchanged.
+- **What** (2026-12-03; uncommitted at the time of writing): a new module
+  that works out the age in code. It runs only when the environment variable
+  `DOB_AGE` is exactly `"1"`, and only when understand() left the age null.
+  - **Order in `main.py`:** understand → unit guard → dob → answers and
+    corrections. A parsed answer and an explicit correction are applied after
+    it, so an explicit correction always wins.
+  - **Where a date counts:**
+    - **In the description** (`dob.apply`), only with a birth cue in the
+      same sentence: born, birth (birthday, date of birth), DOB / D.O.B.,
+      जन्म (जन्मतिथि, जन्मदिन), జన్మ, పుట్టిన or పుట్టాను. A sentence ends
+      at ".", "!" or "?" before a space, or at "।", "॥" or a line break. A
+      full stop inside a date or a cue ("11.11.1987", "D.O.B.") doesn't end
+      one. If the sentence names a relative, the date is skipped, because it
+      may be someone else's birthday. The relatives: son, daughter, wife,
+      husband, mother, father, child and the like, in English and Hindi as
+      whole words, and in Telugu as word starts, so case endings still match.
+    - **As the reply to a follow-up question about age**
+      (`answers.split(..., dates=True)`, which calls `dob.from_reply`): a
+      bare date counts, because the question is the cue. A relative in the
+      reply still rules it out. The age becomes a correction, like a parsed
+      number, with the date span as its evidence.
+    - A reply that doesn't count goes to the description, as before.
+  - **Formats:**
+    - with a month name: "11 November 1987", "11 Nov 1987", "11th Nov,
+      1987" and "Nov 11, 1987";
+    - numeric, with the same separator twice: "11/11/1987", "11-11-1987"
+      and "11.11.1987";
+    - ISO: "1987-11-11";
+    - English, Hindi and Telugu month names, with both nukta spellings of
+      फ़रवरी;
+    - Devanagari and Telugu digits.
+
+    The year must have four digits, and a date inside a longer run of digits
+    is not read.
+  - **Ambiguous numeric dates:** India writes the day first, so the
+    day-first reading gives the value. When both readings are real dates
+    and give different ages, the confidence is "low"; otherwise "high". The
+    matcher uses only "high" and "medium", so a low-confidence age check is
+    unknown and can never fail.
+  - **The age:**
+    - It is counted in whole years on today's date in India (UTC+5:30,
+      Asia/Kolkata's fixed offset, with no tzdata dependency).
+      `dob.CLOCK` gives the date, and tests replace it.
+    - A 29 February birthday counts from 1 March in other years.
+    - A future date, an age under 1 or an age over 110 is rejected.
+    - If the dates that count give different ages, no age is filled.
+  - **Evidence:**
+    - It is the exact span of the person's text: the date, plus the nearest
+      cue in its sentence when there is one ("born on 11 November 1987").
+      So `shown_evidence` grounds it.
+    - `ProfileField.source` is the new value `"derived"`.
+    - A derived field's evidence is checked against everything the person
+      wrote: the query and every answer.
+    - An explicit correction or a parsed number reply to the age question
+      makes the source "corrected" again. That includes a correction that
+      confirms the derived value.
+  - **`corrections.apply`** takes `confidence_for`, so an age read from an
+    ambiguous date reply enters at "low" instead of "high".
+  - **Logging:** one line per fill, with the confidence only. It never logs
+    the date, the age or the text.
+  - **Frontend:**
+    - The panel shows "Worked out from your date of birth: '…'" with a
+      calendar icon, quoting the date span.
+    - The age can be edited like any other field, and the edit goes out as
+      a correction.
+    - The adapter passes `"derived"` through and reads an unknown source as
+      `"extracted"`.
+  - **`scripts/check_match_unchanged.py`:**
+    - It takes `--dob-age`, and without it sets `DOB_AGE` to "0", so the
+      shell's environment can't leak in.
+    - The baseline records the flag, and a note is printed when a run's flag
+      differs from it.
+  - **`scripts/check_dob.py`** (new, read-only):
+    - It reads `data/cache/understand.jsonl`, one entry per cache key with
+      the last line winning, as the cache does.
+    - It counts entries whose age is null and whose text has a date, with a
+      cue and without one.
+    - For each, it shows what dob.py would fill or why not.
+    - Entries are named by gold id or cache key, never by text or date.
+    - It makes no LLM call and writes nothing.
+- **The follow-up tests' stub** (`tests/backend/test_followups.py`) now
+  returns results shaped as the real matcher's:
+  - With no fields to check, it gives the no-record shape: needs_checking,
+    with `reason` and `note` "no constraint record (no eligibility text)".
+  - A field that still blocks gives needs_checking, with that field's
+    condition unknown and decisive.
+  - With only the state, it gives `NOTHING_ABOUT_YOU`.
+  - Otherwise, it gives eligible with passing conditions.
+
+  The file no longer opts out of the checks invariant (#20), so the
+  invariant is checked on its 24 results. Only the two tests that switch
+  checks or the why-row off on purpose still opt out. `tests/conftest.py`
+  and `pytest.ini` say so. With `status_check` switched off, a follow-up
+  test fails, so the opt-out's removal has teeth.
+- **Why:** a person who writes their date of birth instead of their age
+  should get their age conditions checked, without unfreezing
+  understand.py.
+- **Evidence:**
+  - **Corpus scan** (`scripts/check_dob.py`, 2026-12-03, ages counted on
+    that date):
+    - 222 cached understandings, 121 of them understand-v4.1 (what `/match`
+      reads): age empty 98, given 23.
+    - Age empty and a date in the text: **2**, both **without** a birth cue
+      (`cache:351422d35c97` and `cache:ba1fa46a05bd`). So dob.py fills
+      nothing.
+    - Age given and a date in the text: none.
+    - Other prompt versions: 101 entries, none with a date.
+    - So, as with #14, the gap hasn't shown in the cached queries yet. The
+      module closes a gap the frozen extractor leaves open.
+  - **`/match` unchanged** (`scripts/check_match_unchanged.py`):
+    - Baselines were saved before any change, from `43ec4b6`, with
+      `UNIT_GUARD` off and on and no uncommitted changes under `backend/` or
+      `scripts/`.
+    - After the change, on 121 cached understand-v4.1 queries, 101 were
+      answered from cache and 20 refused (they would need an LLM call).
+    - The four runs:
+
+      | `UNIT_GUARD` | `DOB_AGE` | Compared | Identical | Unexpected | Invariant breaks |
+      |---|---|---|---|---|---|
+      | off | off | 101 | 101 | 0 | 0 of 1,010 |
+      | on | off | 101 | 101 | 0 | 0 of 1,010 |
+      | off | on | 101 | 101 | 0 | 0 of 1,010 |
+      | on | on | 101 | 101 | 0 | 0 of 1,010 |
+
+      Each exited 0. Flag on is identical too, because no cached query has a
+      cued date of birth.
+  - **Tests** (`tests/backend/test_dob.py`, 93 tests, none reading
+    `data/`):
+    - **Formats:** every format above, with each date's evidence exact and
+      grounded through `main.shown_evidence`. Also every month spelling,
+      including the nukta variants.
+    - **Birthday edges:** the day before, on and after a birthday.
+    - **The leap day:** born 29 February 2000. On 28 February 2027 the age
+      is 26, on 1 March 2027 27, on 28 February 2028 27, and on 29 February
+      2028 28. "29 Feb 2001" is not a date.
+    - **The clock:** `today_in_india` at 18:29 and 18:30 UTC.
+    - **Rejected:** a future date, tomorrow, an age of 111 or under 1.
+      Ages of exactly 110 are kept.
+    - **Ambiguity:** low when the two readings give different ages, high
+      when they give the same age or only one reading is a real date.
+    - **Cues and relatives:** a relative skipped in English, Hindi and
+      Telugu; a relative in another sentence is fine; no cue in the
+      description gives no age; dates that disagree give no age.
+    - **The reply path:** a bare date gives the age; non-counting replies
+      go to the description; without the flag a date reply is a text, as
+      before.
+    - **`/match` with stubs on a fixture old-age pension:**
+      - a date of birth in the description gives a derived, high-confidence
+        age, and the age check passes;
+      - with the flag unset or "0", dob.apply and from_reply would fail the
+        test if called, and there is no age;
+      - an explicit correction overrides the derived age, and the age check
+        then fails;
+      - an extracted age is kept;
+      - a date reply gives a derived age and isn't appended to the
+        description;
+      - an ambiguous date gives a low-confidence age, an unknown age check
+        and needs_checking;
+      - editing a derived age makes it corrected;
+      - the JSON carries `"derived"`.
+    - **Property test:** 400 random ambiguous dates, at low confidence,
+      against six age-bound schemes. No age check fails and no scheme is
+      not_eligible. The same ages at high confidence fail more than 100
+      times, so the test has teeth.
+    - `check_dob.outcome` for each reason.
+  - **vitest:**
+    - the panel shows "Worked out from your date of birth:" with the quoted
+      date and no "From your words";
+    - a derived age can be edited and is sent as a correction;
+    - the adapter keeps `"derived"`.
+- **Statuses:** **can change a status only when on.**
+  - **Off (the default):** `main.py` never calls `dob.apply`, and
+    `answers.split` gets `dates=False`, so output is unchanged. This is
+    tested, and checked on the 101 cached queries.
+  - **On:** a filled age reaches the matcher. At high confidence, unknown
+    age checks can become passes or fails, so a scheme can move from
+    needs_checking to eligible or not_eligible. At low confidence the age
+    check stays unknown, so it can't fail a condition (property test).
+- **Consequences to know:**
+  - **Only the listed cues count.** "पैदा हुआ" ("was born") is not one, so
+    a Hindi date with only that phrase is not read.
+  - **A cue doesn't prove it's the person's own birth date.** A date in the
+    same sentence as "birth certificate" counts.
+  - **Telugu relatives are matched as word starts,** so a word that only
+    begins like one (అమ్మ…) also skips the date. Skipping is the safe
+    direction: the age stays unknown.
+- **Not done:**
+  - The evaluation scripts don't apply the flag, so there is no dev
+    measurement. Measuring it needs the scripts to take the flag, and an
+    evaluation run with the owner's go-ahead.
+  - The test split must not be re-scored.
 
 ## Known gaps
 

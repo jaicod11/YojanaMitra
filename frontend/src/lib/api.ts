@@ -226,7 +226,7 @@ const OUTCOMES: readonly CheckOutcome[] = ["pass", "fail", "unknown"];
  *   they are; anything else becomes text; null stays null
  * - profile_confidence confidence: high / medium / low, anything else null
  * - profile_confidence evidence: a non-empty string, or null; source:
- *   "corrected" when the server says so, "extracted" otherwise
+ *   "corrected" or "derived" when the server says so, "extracted" otherwise
  * - status: must be eligible / needs_checking / not_eligible; any other value
  *   rejects the response rather than being reinterpreted
  * - level: central / state, anything else null (no badge)
@@ -261,8 +261,10 @@ function toProfileField(item: Record<string, unknown>): ProfileConfidence {
   const confidence = item["confidence"];
   return {
     evidence: nonEmptyString(item["evidence"]),
-    // Anything but "corrected" (including an older server's missing key) is extracted.
-    source: item["source"] === "corrected" ? "corrected" : "extracted",
+    // Anything but "corrected" or "derived" (including an older server's
+    // missing key) is extracted.
+    source:
+      item["source"] === "corrected" || item["source"] === "derived" ? item["source"] : "extracted",
     field: String(item["field"] ?? ""),
     value:
       value === null || value === undefined

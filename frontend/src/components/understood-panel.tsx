@@ -1,4 +1,13 @@
-import { CircleSlash, Pencil, Plus, Quote, RotateCcw, Trash2, UserCheck } from "lucide-react";
+import {
+  CalendarDays,
+  CircleSlash,
+  Pencil,
+  Plus,
+  Quote,
+  RotateCcw,
+  Trash2,
+  UserCheck,
+} from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -19,6 +28,9 @@ import type { ProfileConfidence } from "@/lib/scheme-matches";
 
 /** At least 44 px high and wide: every control here is a tap target. */
 const TAP = "min-h-11 min-w-11";
+/** Shown for a field the API worked out from the person's words: an age from
+ * their date of birth, quoted after it. */
+export const DERIVED_NOTE = "Worked out from your date of birth";
 
 type Props = {
   /** What the server understood, as the last response returned it. */
@@ -31,8 +43,9 @@ type Props = {
 
 /**
  * "What we understood about you": every field the server understood, with
- * the person's own words it came from, or a mark when the person corrected
- * or removed it. Edits collect here, locally; nothing is sent until "Update
+ * the person's own words it came from (for an age worked out from a date of
+ * birth, that date), or a mark when the person corrected or removed it.
+ * Edits collect here, locally; nothing is sent until "Update
  * results", which sends them all at once. Remount it (a new key) when a new
  * response arrives, so its pending edits clear.
  */
@@ -318,6 +331,21 @@ function FieldMark({
     ) : (
       <p className={`${mark} text-foreground`}>
         <UserCheck className="size-4 shrink-0" aria-hidden="true" /> You told us
+      </p>
+    );
+  }
+  if (item?.source === "derived") {
+    return (
+      <p className={`${mark} text-muted-foreground`}>
+        <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
+        <span>
+          {DERIVED_NOTE}
+          {item.evidence && (
+            <>
+              : <q className="italic">{item.evidence}</q>
+            </>
+          )}
+        </span>
       </p>
     );
   }

@@ -13,11 +13,13 @@ from pydantic import ValidationError
 from app import main
 from app.corrections import CORRECTED_EVIDENCE
 from app.main import MatchRequest, match_schemes
+from app.matcher import NOTHING_ABOUT_YOU
 from app.understand import PROFILE_KEYS
 
-# The stubbed match() returns needs_checking results with no conditions, which
-# the real matcher never does, so conftest's checks invariant doesn't apply.
-pytestmark = pytest.mark.synthetic_matches
+# The matcher's condition name for a profile field, where they differ.
+CONDITION_FIELD = {"annual_income_inr": "income", "land_acres": "land", "caste_category": "category",
+                   "disability_percent": "category", "is_minority": "category"}
+NO_RECORD = "no constraint record (no eligibility text)"
 
 
 class Pipeline:
@@ -53,10 +55,33 @@ class Pipeline:
         def blocks(fields):
             return {f: "missing" if profile.get(f) is None else "refine"
                     for f in fields if profile.get(f) is None or f in self.still_blocking}
+
+        def condition(f, kind):
+            return {"field": CONDITION_FIELD.get(f, f), "result": "unknown" if kind else "pass", "decisive": True,
+                    "constraint": None, "profile_value": profile.get(f), "confidence": (confidence or {}).get(f),
+                    "source_span": None, "note": None, "ask_field": f if kind else None, "ask_kind": kind,
+                    "gate": False}
+
+        def result(rank, slug, fields):
+            """Shaped as matcher.evaluate_scheme's: a decisive unknown for
+            each field that blocks and a pass for each that no longer does,
+            with the status the matcher's rules give them. With no fields,
+            the shape of a scheme with no constraint record."""
+            blocking = blocks(fields)
+            out = {"rank": rank, "slug": slug, "scheme_name": slug, "level": "state", "state": None,
+                   "conditions": [condition(f, blocking.get(f)) for f in fields], "unverified_conditions": [],
+                   "own_conditions": [], "residual_touches": [], "to_confirm": [], "preferences": [],
+                   "blocking_fields": blocking, "note": None}
+            if not fields:
+                return {**out, "status": "needs_checking", "reason": NO_RECORD, "note": NO_RECORD}
+            if blocking:
+                return {**out, "status": "needs_checking", "reason": "could not check: " + ", ".join(blocking)}
+            if all(f == "state" for f in fields):                  # person_level_pass
+                return {**out, "status": "needs_checking", "reason": NOTHING_ABOUT_YOU}
+            return {**out, "status": "eligible", "reason": "every checked condition passes"}
+
         top = [("fx-farmer-support", self.blocking), *self.lower]
-        return [{"rank": rank, "slug": slug, "scheme_name": slug, "level": "state", "status": "needs_checking",
-                 "reason": "could not check", "conditions": [], "unverified_conditions": [], "own_conditions": [],
-                 "blocking_fields": blocks(fields)} for rank, (slug, fields) in enumerate(top, 1)]
+        return [result(rank, slug, fields) for rank, (slug, fields) in enumerate(top, 1)]
 
     def explain(self, profile, facts, matched, language):
         self.explained.append(matched)

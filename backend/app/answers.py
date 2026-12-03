@@ -15,6 +15,11 @@ split() sorts the answers into two kinds:
   words, so a correction from it weighs exactly what those words would weigh
   in the description: "1.5 lakh" names no income basis, "we own 2 acres"
   says owned.
+- **A date of birth replying to the age question,** when DOB_AGE is on
+  (app/dob.py): the question is the cue, so a bare date ("11/11/1987") is
+  read as an age. It enters as a correction too, with the date's span as its
+  evidence, at the confidence dob.py gives it ("low" when the day/month order
+  changes the age). main.py reports it as "derived", not "corrected".
 - **Everything else** is appended to the description, as a clarification
   always was, and read again by understand(). That covers every other field,
   understand()'s own question, and a reply that doesn't parse: no number,
@@ -39,6 +44,7 @@ reads them, and so are English number words.
 import re
 
 from app import corrections
+from app import dob
 from app import understand as u
 
 MAX_ANSWERS = 3
@@ -93,19 +99,26 @@ def parse(field, text):
         return None                         # out of range, or a fraction for a whole-number field
 
 
-def split(answers):
-    """(corrections, evidence, texts) from a request's answers, in order.
+def split(answers, dates=False):
+    """(corrections, evidence, texts, derived) from a request's answers, in
+    order.
 
     corrections: {field: value} for each numeric answer that parsed.
-    evidence: {field: the answer text} for those corrections.
-    texts: every other answer's text, to append to the description."""
-    found, evidence, texts = {}, {}, []
+    evidence: {field: the answer text} for those corrections; for an age read
+    from a date, the date's span in it.
+    texts: every other answer's text, to append to the description.
+    derived: {field: confidence} for the corrections read from a date of
+    birth. Only with dates=True (main.py passes dob.enabled()); otherwise a
+    date reply is just another text, as it always was."""
+    found, evidence, texts, derived = {}, {}, [], {}
     for answer in answers:
-        text = answer["text"].strip()
-        value = parse(answer.get("field"), text)
-        if value is None:
-            texts.append(text)
+        field, text = answer.get("field"), answer["text"].strip()
+        value = parse(field, text)
+        if value is not None:
+            found[field], evidence[field] = value, text
+            derived.pop(field, None)
+        elif dates and field == "age" and (reading := dob.from_reply(text)):
+            found[field], evidence[field], derived[field] = reading.age, reading.evidence, reading.confidence
         else:
-            found[answer["field"]] = value
-            evidence[answer["field"]] = text
-    return found, evidence, texts
+            texts.append(text)
+    return found, evidence, texts, derived

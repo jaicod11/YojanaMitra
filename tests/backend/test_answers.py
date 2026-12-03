@@ -89,7 +89,7 @@ def test_only_the_four_numeric_fields_are_parsed(field, text):
 
 
 def test_split_keeps_order_and_the_replies_words():
-    found, evidence, texts = split([
+    found, evidence, texts, derived = split([
         {"field": "age", "text": " 52 years "},
         {"field": "state", "text": "Telangana"},
         {"field": "annual_income_inr", "text": "8,000 a month"},
@@ -102,7 +102,7 @@ def test_split_keeps_order_and_the_replies_words():
 
 
 def test_no_answers_split_into_nothing():
-    assert split([]) == ({}, {}, [])
+    assert split([]) == ({}, {}, [], {})
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +116,7 @@ def understood(**fields):
 
 
 def test_a_parsed_answer_enters_at_high_confidence_with_the_reply_as_evidence():
-    found, evidence, _ = split([{"field": "age", "text": "52 years"}])
+    found, evidence, _, _ = split([{"field": "age", "text": "52 years"}])
     out, done = corrections.apply(understood(), found, evidence)
     assert done == {"age": "set"}
     assert (out["profile"]["age"], out["confidence"]["age"], out["evidence"]["age"]) == (52, "high", "52 years")
@@ -126,17 +126,17 @@ def test_the_reply_weighs_what_the_same_words_weigh_in_the_description():
     """A bare "1.5 lakh" names no basis, like a correction; "our family earns
     1.5 lakh" names the family basis, as it would in the description."""
     for text, basis in (("1.5 lakh", None), ("our family earns 1.5 lakh", "family")):
-        found, evidence, _ = split([{"field": "annual_income_inr", "text": text}])
+        found, evidence, _, _ = split([{"field": "annual_income_inr", "text": text}])
         out, _ = corrections.apply(understood(), found, evidence)
         assert income_basis(out["evidence"]["annual_income_inr"]) == basis
     for text, basis in (("2 acres", None), ("we own 2 acres", "owned")):
-        found, evidence, _ = split([{"field": "land_acres", "text": text}])
+        found, evidence, _, _ = split([{"field": "land_acres", "text": text}])
         out, _ = corrections.apply(understood(), found, evidence)
         assert land_basis(out["evidence"]["land_acres"]) == basis
 
 
 def test_a_reply_that_confirms_the_extracted_value_adds_its_words_to_the_evidence():
-    found, evidence, _ = split([{"field": "age", "text": "52"}])
+    found, evidence, _, _ = split([{"field": "age", "text": "52"}])
     out, done = corrections.apply(understood(age=52), found, evidence)
     assert done == {"age": "confirmed"}
     assert (out["confidence"]["age"], out["evidence"]["age"]) == ("high", ["said age", "52"])
@@ -146,7 +146,7 @@ def test_a_confirming_reply_states_the_basis_the_description_left_out():
     # understand read 1.5 lakh with no basis; the reply gives the same amount with its basis.
     u = understood(annual_income_inr=150000)
     u["evidence"]["annual_income_inr"] = "income is 1.5 lakh"
-    found, evidence, _ = split([{"field": "annual_income_inr", "text": "family income 1.5 lakh"}])
+    found, evidence, _, _ = split([{"field": "annual_income_inr", "text": "family income 1.5 lakh"}])
     out, done = corrections.apply(u, found, evidence)
     assert done == {"annual_income_inr": "confirmed"}
     assert out["evidence"]["annual_income_inr"] == ["income is 1.5 lakh", "family income 1.5 lakh"]
@@ -155,7 +155,7 @@ def test_a_confirming_reply_states_the_basis_the_description_left_out():
 def test_a_confirming_reply_keeps_a_basis_the_description_gave():
     u = understood(annual_income_inr=150000)
     u["evidence"]["annual_income_inr"] = "our family earns 1.5 lakh"
-    found, evidence, _ = split([{"field": "annual_income_inr", "text": "1.5 lakh"}])
+    found, evidence, _, _ = split([{"field": "annual_income_inr", "text": "1.5 lakh"}])
     out, _ = corrections.apply(u, found, evidence)
     assert income_basis(" ".join(out["evidence"]["annual_income_inr"])) == "family"
 
@@ -178,7 +178,7 @@ def test_an_explicit_correction_that_confirms_still_keeps_only_the_extracted_evi
 
 
 def test_the_same_refusal_rules_apply():
-    found, evidence, _ = split([{"field": "age", "text": "52"}])
+    found, evidence, _, _ = split([{"field": "age", "text": "52"}])
     with pytest.raises(corrections.CorrectionConflict):
         corrections.apply(understood(education_class=10, education_stage="undergraduate"),
                           {**found, "education_stage": None}, evidence)

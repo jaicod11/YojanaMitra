@@ -55,7 +55,7 @@ def understood(**fields):
 def after_reply(text, slug=FAMILY_CAP, u=None):
     """(the scheme's result, its income condition) once `text` is the
     answer to the income question: answers.split, corrections.apply, match."""
-    found, evidence, appended = answers.split([{"field": "annual_income_inr", "text": text}])
+    found, evidence, appended, _ = answers.split([{"field": "annual_income_inr", "text": text}])
     assert appended == [], f"{text!r} did not parse as an income"
     u, _ = corrections.apply(u or understood(), found, evidence)
     r = evaluate_scheme(slug, _Context(u["profile"], [], u["confidence"], u["evidence"], frozenset(RULES)))

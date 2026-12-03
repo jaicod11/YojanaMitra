@@ -373,9 +373,10 @@ def checks_invariant(request, monkeypatch):
     a decisive check that didn't pass, and each not_eligible result a failed
     one (main.status_unexplained), so no card shows a status its own "How we
     checked this" contradicts. Recorded as main builds the response and
-    failed at teardown, so a test can't miss it. A test whose stubbed matcher
-    returns results the real one never would opts out with
-    @pytest.mark.synthetic_matches."""
+    failed at teardown, so a test can't miss it. Only a test that switches
+    the checks (or main.status_check) off on purpose opts out, with
+    @pytest.mark.synthetic_matches. A stubbed matcher must return results
+    shaped as the real one's (see test_followups.Pipeline.match)."""
     if request.node.get_closest_marker("synthetic_matches"):
         yield
         return

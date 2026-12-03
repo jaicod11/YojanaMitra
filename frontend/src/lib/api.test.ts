@@ -208,6 +208,41 @@ describe("toMatchResponse: defaults, never changes", () => {
     ]);
   });
 
+  it("keeps a derived field's source, and reads any other source as extracted", () => {
+    const response = toMatchResponse(
+      payload([], {
+        profile_confidence: [
+          {
+            field: "age",
+            value: 39,
+            confidence: "low",
+            evidence: "DOB: 05/06/1987",
+            source: "derived",
+          },
+          {
+            field: "state",
+            value: "Telangana",
+            confidence: "high",
+            evidence: null,
+            source: "corrected",
+          },
+          {
+            field: "gender",
+            value: "female",
+            confidence: "high",
+            evidence: "I am a widow",
+            source: "guessed",
+          },
+        ],
+      }),
+    );
+    expect(response.profile_confidence.map((f) => [f.field, f.source, f.evidence])).toEqual([
+      ["age", "derived", "DOB: 05/06/1987"],
+      ["state", "corrected", null],
+      ["gender", "extracted", "I am a widow"],
+    ]);
+  });
+
   it("reads the built-in mock, which has the API's raw shape", () => {
     const response = toMatchResponse(MOCK_RESPONSE);
     expect(response.results.map((scheme) => scheme.status)).toEqual([

@@ -102,6 +102,31 @@ become the clarifying question. Dropping information can only move a scheme
 to "needs checking", never to "eligible" or "not eligible"
 (`backend/app/unit_guard.py`).
 
+**An optional date-of-birth step fills an empty age.** It is off by default
+and turned on with `DOB_AGE=1`. It runs after the unit guard and before
+corrections, and only when understand() left the age empty
+(`backend/app/dob.py`):
+- In the description, a date counts only with a birth cue in the same
+  sentence: born, birth, DOB, date of birth, जन्म, जन्मतिथि, జన్మ,
+  పుట్టిన/పుట్టాను. If that sentence names a relative (son, daughter, wife,
+  husband, mother, father, child, and their Hindi and Telugu forms), the date
+  is skipped, because it may be someone else's birthday.
+- As the reply to a follow-up question about age, a bare date counts, since
+  the question is the cue.
+- It reads "11 November 1987", "11 Nov 1987", "Nov 11, 1987", "11/11/1987",
+  "11-11-1987", "11.11.1987", "1987-11-11", Hindi and Telugu month names, and
+  Devanagari and Telugu digits.
+- India writes the day first. When a numeric date reads both ways and the two
+  readings give different ages, the age is "low" confidence, so the matcher
+  never uses it and it can't fail a condition.
+- The age is in whole years on today's date in India. A future date, an age
+  under 1 or an age over 110 is rejected, and so are dates that give
+  different ages.
+
+The panel shows such an age as "Worked out from your date of birth: '…'",
+quoting the date as typed, and it can be edited like any other field. An
+explicit correction always wins.
+
 **2. Retrieve.** Scheme pages are split into 15,825 chunks, and each query
 runs two searches over them:
 - **BM25:** keyword search.
@@ -288,7 +313,9 @@ It also returns `profile_confidence`, one entry per understood field:
 - `field`, `value` and `confidence`;
 - `evidence`: the person's own words, or `null` for a corrected field and for
   words taken from the English translation of non-English input;
-- `source`: `"extracted"` or `"corrected"`.
+- `source`: `"extracted"`, `"corrected"`, or `"derived"` (an age worked
+  out from a date of birth, with that date as its evidence; only with
+  `DOB_AGE=1`).
 
 A removed field is listed with a `null` value. With no corrections, the
 response is what it was before corrections existed, plus those two keys.
@@ -623,7 +650,8 @@ Setup:
   pinned in `frontend/.nvmrc`.
 - **Repo-root `.env`:** copy `.env.example` and fill in the Gemini and/or
   Groq API keys. `UNIT_GUARD=1` there, or in the environment, turns on the
-  unit guard (see [How it works](#how-it-works)). It is off by default.
+  unit guard, and `DOB_AGE=1` the date-of-birth step (see
+  [How it works](#how-it-works)). Both are off by default.
 - **`frontend/.env`:** must contain `VITE_API_BASE_URL=http://localhost:8000`.
   It is gitignored, so a fresh checkout has to create it. Vite reads it at
   start-up.
@@ -744,9 +772,11 @@ cd frontend && npm run typecheck     # tsc --noEmit
     and the row comes last and changes nothing else;
   - the invariant, on every `/match` response any test builds: each
     `needs_checking` result has a decisive check that didn't pass, and each
-    `not_eligible` result a fail. `tests/conftest.py` checks it. A test
-    whose stubbed matcher returns results the real one never would opts out
-    with `@pytest.mark.synthetic_matches`;
+    `not_eligible` result a fail. `tests/conftest.py` checks it. A stubbed
+    matcher returns results shaped like the real one's (the follow-up tests'
+    stub gives each result its conditions, or the no-record shape). Only a
+    test that switches the checks off on purpose opts out, with
+    `@pytest.mark.synthetic_matches`;
   - in the frontend: the adapter (order, older servers, unknown outcomes
     dropped), and each row's icon and word, label, "You said", quote and
     flags. Also the why-row's labels, a row about the scheme having no
@@ -757,11 +787,28 @@ cd frontend && npm run typecheck     # tsc --noEmit
   - that the flag is off by default and, when off, never runs;
   - a property test over 1,500 generated profiles: the guard only removes
     information, so a status can only become "needs checking".
+- **The date of birth** (`tests/backend/test_dob.py`):
+  - every format, the month names in Hindi and Telugu, and Devanagari and
+    Telugu digits;
+  - the leap day (29 February), and the day before, on and after a
+    birthday, with an injected clock;
+  - ambiguous dates ("low" when the two readings give different ages,
+    "high" otherwise), future dates, and ages over 110;
+  - a relative in the sentence, no cue in the description, and a bare date
+    as an age reply;
+  - through `/match`: a correction overrides the derived age, and with the
+    flag off the output is unchanged;
+  - a property test: a low-confidence derived age never makes a check fail
+    or a scheme "not eligible".
 
-**Checks against the real data.** The tests can't read `data/`, so three
+**Checks against the real data.** The tests can't read `data/`, so four
 read-only scripts check changes against it. None makes an LLM call:
 - `scripts/check_unit_guard.py` shows the fields the guard would drop
   across every cached understanding.
+- `scripts/check_dob.py` counts the cached understandings with an empty age
+  and a date in the text, with a birth cue and without one. It shows what
+  `dob.py` would fill in for each, naming them by gold id or cache key, never
+  by their text or date.
 - `scripts/check_split_documents.py` compares the old and new
   `split_documents` over all 2,066 scheme records. It lists every item-count
   drop.
@@ -778,6 +825,8 @@ read-only scripts check changes against it. None makes an LLM call:
   - The baseline is kept outside the repo, in
     `~/.cache/yojanamitra/match_baseline.json`, because it holds what people
     typed.
+  - `--unit-guard` and `--dob-age` run with `UNIT_GUARD=1` and `DOB_AGE=1`.
+    Without them, the run sets both flags to off.
 
 **The data comes from synthetic fixtures** in `tests/fixtures/`: six scheme
 records, their constraint records and chunks, in the same shapes as

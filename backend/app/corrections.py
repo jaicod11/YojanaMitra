@@ -19,7 +19,8 @@ changed.
     corrected income as basis unknown and corrected land as ownership
     unknown. A correction can therefore never be more decisive than the same
     number typed without "our family" or "I own": income over a cap and land
-    over a limit come out unknown, not fail. A follow-up answer that
+    over a limit come out unknown, not fail. An age a follow-up answer gives
+    as an ambiguous date of birth enters at "low" instead (confidence_for). A follow-up answer that
     app/answers.py parses is a correction too, applied by this same apply().
     Its evidence is the answer text the person typed, so it weighs exactly
     what those words would weigh in the description.
@@ -157,7 +158,7 @@ def with_words(evidence, words):
     return spans if words in spans else [*spans, words]
 
 
-def apply(understood, corrections, evidence_for=None):
+def apply(understood, corrections, evidence_for=None, confidence_for=None):
     """(a copy of understood with the corrections applied, what was done).
 
     corrections must already be validated. What was done maps each field to
@@ -170,7 +171,11 @@ def apply(understood, corrections, evidence_for=None):
     they typed. That makes it exactly as decisive as the same words typed in
     the description. Any other set value carries CORRECTED_EVIDENCE. When an
     answer confirms the extracted value, its words are added to the extracted
-    evidence (see with_words) rather than replacing it, for the same reason."""
+    evidence (see with_words) rather than replacing it, for the same reason.
+
+    confidence_for gives a value's confidence when it isn't "high": an age
+    app/dob.py read from a date whose day/month order changes it is "low",
+    so the matcher never uses it."""
     out = copy.deepcopy(understood)
     profile = out.setdefault("profile", {})
     confidence = out.setdefault("confidence", {})
@@ -197,7 +202,7 @@ def apply(understood, corrections, evidence_for=None):
             evidence_en.pop(key, None)
             done[key] = "set"
         profile[key] = value
-        confidence[key] = "high"
+        confidence[key] = (confidence_for or {}).get(key, "high")
     if done.get("education_stage") == "removed" and profile.get("education_class") is not None:
         raise CorrectionConflict("education_stage can't be removed while education_class is given: the class sets "
                                  "the stage then. Correct the stage, or remove the class too.")
