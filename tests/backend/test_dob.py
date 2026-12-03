@@ -7,6 +7,7 @@ corrections, matcher and postprocess code. conftest.py checks every /match
 response keeps the checks invariant. No LLM, no model, nothing under data/.
 """
 import random
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -254,7 +255,7 @@ def test_birth_in_a_document_name_is_not_a_cue(text):
     "జన్మ రికార్డు స్వీకరించిన తేదీ 05-06-1990",              # the word runs on past its stem
 ])
 def test_a_date_with_a_document_or_event_word_next_to_it_is_skipped(text):
-    assert read(text) is None                              # a birth cue in the sentence doesn't save it
+    assert read(text) is None
     assert dob.from_reply(text, TODAY) is None
     assert [c["document"] for c in dob.candidates(text, TODAY)] == [True]
 
@@ -270,7 +271,8 @@ def test_a_comma_breaks_the_link():
 
 
 def test_more_than_three_linking_words_break_the_link():
-    assert read("DOB issued on the date of the 05/06/1990")[1] == 36
+    # The event word is five linking words from the date; the cue touches it.
+    assert read("issued on the date of the 05/06/1990 is my DOB")[1] == 36
 
 
 @pytest.mark.parametrize("text, evidence", [
@@ -302,6 +304,80 @@ def test_a_danda_ends_a_word_even_with_no_space_after_it():
     # counts, and a cue never runs on into it.
     assert read("मैं किसान हूँ।जन्म 11/11/1987")[1:] == (39, "high", "जन्म 11/11/1987")
     assert read("मैं 11/11/1987 को जन्मा।मैं किसान हूँ")[3] == "11/11/1987 को जन्मा"
+
+
+# ---------------------------------------------------------------------------
+# A birth cue counts only right next to its date (#23)
+# ---------------------------------------------------------------------------
+
+def test_a_cue_elsewhere_in_the_sentence_does_not_make_a_date_count():
+    assert read("I was born in a village, my Aadhaar copy is dated 3/4/2015") is None
+    assert read("I was born in a village, my Aadhaar copy is 3/4/2015") is None     # #22 read 11 here
+    assert read("I was born in a village and my Aadhaar copy is 3/4/2015") is None   # no comma: too many words
+
+
+def test_a_cue_next_to_its_date_counts():
+    assert read("I was born on 11 November 1987") == (NOV_11_1987, 39, "high", "born on 11 November 1987")
+
+
+def test_a_place_between_the_cue_and_the_date_breaks_the_link():
+    # Only linking words may stand between: a content word is usually what
+    # the date belongs to ("DOB card 3/4/2015"). The age stays unknown, the
+    # safe direction, and the follow-up question can still ask for it.
+    assert read("born in Ranchi on 11/11/1987") is None
+    assert read("born on 11/11/1987 in Ranchi")[1] == 39
+    assert read("मेरा जन्म गाँव में 11/11/1987 को हुआ") is None
+    assert read("నేను 11-11-1987న ఊరిలో పుట్టాను") is None
+    assert read("నేను ఊరిలో 11-11-1987న పుట్టాను")[1] == 39
+
+
+def test_a_reply_to_the_age_question_is_unchanged():
+    # The question is the cue, so where the cue stands doesn't matter.
+    assert dob.from_reply("born in Ranchi on 11/11/1987", TODAY).age == 39
+    assert dob.from_reply("I was born in a village, my Aadhaar copy is 3/4/2015", TODAY).age == 11
+
+
+@pytest.mark.parametrize("text", [
+    "Date of birth, 11/11/1987",
+    "I was born. 11/11/1987 is a date I remember.",
+    "मेरा जन्म हुआ। 11/11/1987 को",
+    "11/11/1987, DOB",
+    "పుట్టిన తేదీ, 11-11-1987",
+])
+def test_a_comma_or_a_full_stop_between_cue_and_date_breaks_the_link(text):
+    assert read(text) is None
+
+
+@pytest.mark.parametrize("text, age", [
+    ("born on the date 11/11/1987", 39),                   # three linking words
+    ("born on the date of 11/11/1987", None),              # four
+    ("11/11/1987 is my date of birth", 39),
+    ("11/11/1987 को मेरा जन्म हुआ", 39),
+    ("11/11/1987న నేను జన్మించాను", 39),
+])
+def test_at_most_three_linking_words(text, age):
+    r = read(text)
+    assert (r and r[1]) == age
+
+
+@pytest.mark.parametrize("text, evidence", [
+    ("జనన తేదీ: 11-11-1987", "జనన తేదీ: 11-11-1987"),
+    ("పుట్టిన తేదీ 11/11/1987", "పుట్టిన తేదీ 11/11/1987"),
+    ("పుట్టిన రోజు 11 నవంబర్ 1987", "పుట్టిన రోజు 11 నవంబర్ 1987"),
+    ("11-11-1987 నా పుట్టిన రోజు", "11-11-1987 నా పుట్టిన రోజు"),
+    ("जन्म तारीख 11/11/1987", "जन्म तारीख 11/11/1987"),
+    ("जन्म दिनांक: 11.11.1987", "जन्म दिनांक: 11.11.1987"),
+    ("11/11/1987 मेरी जन्म तारीख है", "11/11/1987 मेरी जन्म तारीख"),
+])
+def test_the_cues_added_in_23(text, evidence):
+    assert read(text) == (NOV_11_1987, 39, "high", evidence)
+    assert main.shown_evidence(evidence, text) == evidence
+
+
+def test_jnana_alone_is_still_no_cue():
+    # జనన ("birth") alone stays out: it begins జనన ధృవీకరణ పత్రం, a birth certificate.
+    assert read("జనన 11-11-1987") is None
+    assert read("జనన ధృవీకరణ పత్రం తేదీ 11-11-1987") is None
 
 
 # ---------------------------------------------------------------------------
@@ -561,12 +637,14 @@ LINKS_BEFORE = {"en": ["", "on", "on:", ":", "date:", "date is", "till", "up to"
                 "hi": ["", "तिथि", "दिनांक", "करने की तिथि", "की तारीख:"],
                 "te": ["", "తేదీ", "తేదీ:", "చేసిన తేదీ"]}
 LINKS_AFTER = {"en": [], "hi": ["", "को", "से", "तक"], "te": ["న", " న", " నాడు", ""]}
-# What comes first in the sentence: nothing, a document's name, or a real
-# birth cue (True), which must not rescue the date. No relatives.
-LEADS = {"en": [("", False), ("My birth certificate", False), ("DOB proof:", True),
-                ("Date of birth record", True), ("Birth record", True)],
-         "hi": [("", False), ("मेरा जन्म प्रमाण पत्र", False), ("जन्म का रिकॉर्ड", True), ("जन्मतिथि का कागज़", True)],
-         "te": [("", False), ("నా జనన ధృవీకరణ పత్రం", False), ("జన్మ రికార్డు", True), ("పుట్టిన తేదీ పత్రం", True)]}
+# What else is in the sentence: nothing, a document's name before it all, or
+# a real birth cue right next to the date on the other side from the event
+# word (#23: a cue must touch its date), which must not rescue the date.
+DOC_LEADS = {"en": "My birth certificate", "hi": "मेरा जन्म प्रमाण पत्र", "te": "నా జనన ధృవీకరణ పత్రం"}
+CUE_AFTER_DATE = {"en": ["is my DOB", "is my date of birth", "(DOB)", "born"],
+                  "hi": ["को जन्म", "को पैदा हुआ", "मेरी जन्मतिथि"],
+                  "te": ["న పుట్టాను", "న జన్మించాను", "నా పుట్టిన తేదీ"]}
+CUE_BEFORE_DATE = {"hi": ["जन्म", "जन्मतिथि:", "मेरी जन्म तारीख"], "te": ["పుట్టిన తేదీ", "జన్మ తేదీ:", "జనన తేదీ"]}
 MONTH_EN = ["January", "Feb", "March", "Apr", "May", "June", "Jul", "August", "Sept", "Oct", "November", "Dec"]
 SCRIPT = {"hi": ("ऀ", "ॿ"), "te": ("ఀ", "౿")}
 DIGITS = {"en": "0123456789", "hi": "०१२३४५६७८९", "te": "౦౧౨౩౪౫౬౭౮౯"}
@@ -597,13 +675,20 @@ def test_a_date_used_only_with_a_document_word_never_gives_an_age():
         born = TODAY - timedelta(days=rng.randint(366, 110 * 365))
         lang = rng.choice(["en", "hi", "te"])
         when, word = a_date(rng, born, lang), rng.choice(EVENT_WORDS[lang])
-        if LINKS_AFTER[lang] and rng.random() < 0.5:
+        context = rng.choice(["none", "document", "cue"])
+        if LINKS_AFTER[lang] and rng.random() < 0.5:                 # the event word after the date
             link = rng.choice(LINKS_AFTER[lang])
             phrase = f"{when}{link} {word}" if lang == "te" and not link.startswith(" ") else f"{when} {link} {word}"
-        else:
+            if context == "cue":
+                phrase = f"{rng.choice(CUE_BEFORE_DATE[lang])} {phrase}"
+        else:                                                        # the event word before it
             phrase = f"{word} {rng.choice(LINKS_BEFORE[lang])} {when}"
-        lead, has_cue = rng.choice(LEADS[lang])
-        text = " ".join(f"{lead} {phrase}".split())
+            if context == "cue":
+                phrase = f"{phrase} {rng.choice(CUE_AFTER_DATE[lang])}"
+        if context == "document":
+            phrase = f"{DOC_LEADS[lang]} {phrase}"
+        has_cue = context == "cue"
+        text = " ".join(phrase.split())
         assert dob.from_description(text, TODAY) is None, text
         assert dob.from_reply(text, TODAY) is None, text
         # The same words without the event word do give the age, so the
@@ -613,7 +698,55 @@ def test_a_date_used_only_with_a_document_word_never_gives_an_age():
         if has_cue:
             assert dob.from_description(control, TODAY) is not None, control
             cued += 1
-    assert cued > 500
+    assert cued > 400
+
+
+# ---------------------------------------------------------------------------
+# Property: a date far from every cue, or behind a comma or full stop, never
+# gives an age from the description (#23)
+# ---------------------------------------------------------------------------
+
+CUES = {"before": {"en": ["born", "Born", "DOB", "D.O.B.", "date of birth", "birthday", "Birth date"],
+                   "hi": ["जन्म", "जन्मतिथि", "जन्म तारीख", "जन्म दिनांक", "जन्म तिथि"],
+                   "te": ["పుట్టిన తేదీ", "జనన తేదీ", "జన్మ తేదీ", "పుట్టిన రోజు"]},
+        "after": {"en": ["born", "DOB", "date of birth", "birthday"],
+                  "hi": ["जन्म", "पैदा हुआ", "जन्मी", "जन्मतिथि"],
+                  "te": ["పుట్టాను", "జన్మించాను", "పుట్టిన తేదీ"]}}
+# At most three linking words: these keep the cue attached (the controls).
+NEAR = {"en": ["", "on", "is", "on the", ":", "is my"], "hi": ["", ":", "को", "को मेरा", "मेरी"],
+        "te": ["", ":", "న", "నా", "నాడు"]}
+# Words between a cue and a date: no cue, relative, event word or month.
+FILLER = {"en": ["in", "a", "village", "near", "Ranchi", "and", "my", "Aadhaar", "copy", "we", "grow", "on", "the"],
+          "hi": ["गाँव", "में", "हम", "खेती", "करते", "हैं", "और", "मेरा", "कार्ड", "को"],
+          "te": ["ఊరిలో", "మేము", "వ్యవసాయం", "చేస్తాము", "మరియు", "నా", "కార్డు", "న"]}
+STOPS = {"en": [",", "."], "hi": [",", "।"], "te": [",", "."]}
+
+
+def test_a_date_away_from_every_cue_never_gives_an_age():
+    rng = random.Random(23)
+    kinds = Counter()
+    for _ in range(1500):
+        born = TODAY - timedelta(days=rng.randint(366, 110 * 365))
+        lang, side = rng.choice(["en", "hi", "te"]), rng.choice(["before", "after"])
+        when, cue = a_date(rng, born, lang), rng.choice(CUES[side][lang])
+        if rng.random() < 0.5:                       # more than three words between
+            kind, gap = "far", " ".join(rng.choices(FILLER[lang], k=rng.randint(4, 7)))
+        else:                                        # a comma or full stop between, the rest near
+            near, stop = rng.choice(NEAR[lang]), rng.choice(STOPS[lang])
+            kind = "comma" if stop == "," else "full stop or danda"
+            gap = rng.choice([f"{stop} {near}", f"{near}{stop}"])
+        near = rng.choice(NEAR[lang])
+        text, control = ((f"{cue} {gap} {when}", f"{cue} {near} {when}") if side == "before"
+                         else (f"{when} {gap} {cue}", f"{when} {near} {cue}"))
+        text, control = " ".join(text.split()), " ".join(control.split())
+        assert dob.from_description(text, TODAY) is None, text
+        # The control: the same cue and date with at most three linking
+        # words between do give the age, so the gap alone makes the difference.
+        assert dob.from_description(control, TODAY) is not None, control
+        # As a reply to the age question the date still counts (unchanged).
+        assert dob.from_reply(text, TODAY) is not None, text
+        kinds[kind] += 1
+    assert min(kinds.values()) > 200, kinds              # far, comma and full stop all exercised
 
 
 # ---------------------------------------------------------------------------
@@ -631,6 +764,9 @@ def test_a_date_used_only_with_a_document_word_never_gives_an_age():
     ("DOB on file, Aadhaar issued 3/4/2015", ("skipped", "a document or event word is next to the date "
                                                          "(issued, registered, valid till, ...)")),
     ("born 11/11/1987, birth certificate 1/1/1990", ("filled", 39)),          # only the date at the cue
+    ("I was born in a village, my Aadhaar copy is 3/4/2015",
+     ("skipped", "no birth cue next to the date (other words, more than 3 linking words, or a comma or full "
+                 "stop between)")),
 ])
 def test_check_dob_says_what_dob_would_do(text, expected):
     kind, detail = check_dob.outcome(text, TODAY)

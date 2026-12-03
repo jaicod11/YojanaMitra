@@ -82,6 +82,9 @@ Since then:
 - **#22:** narrows #21, so that a document's or an event's date is never
   read as a date of birth, and adds three Hindi and Telugu birth cues.
   Behind `DOB_AGE`, default off; it can change a status only when on.
+- **#23:** narrows #21 again: in a description, a birth cue counts only
+  right next to its date. It also adds five Hindi and Telugu cues. Behind
+  `DOB_AGE`, default off; it can change a status only when on.
 
 ## Summary
 
@@ -102,6 +105,7 @@ Since then:
 | 13 | Automated tests and CI | **No:** tests and CI only, with no application code changed | The suite itself; a SHA-256 manifest of `data/index`, `data/interim` and `data/gold`, unchanged; `git diff` shows no change under `backend/` or `scripts/` |
 | 14 | Unit guard (`app/unit_guard.py`) | **Only when on.** Drop-only, behind `UNIT_GUARD`, default off. When on, it can move a status to needs_checking, never to eligible or not_eligible | Corpus scan of all 220 cached understandings: 0 drops; a property test over 1,500 generated profiles; `/match` on 98 cached queries, flag off and on, identical apart from #15 |
 | 15 | `split_documents` keeps a number that belongs to a document name | **No:** display only | Corpus scan of 2,062 documents lists: 4 change, 0 lose an item; `/match` on 98 cached queries: 5 responses differ, in their documents lists only |
+| 23 | Narrows #21 again: in a description a birth cue counts only right next to its date (at most three linking words such as on, the, of, is, को, का, తేదీ between; a comma, full stop or danda breaks it), so a cue elsewhere in the sentence no longer makes a date count; replies to the age question unchanged. Adds the cues జనన తేదీ, పుట్టిన తేదీ, పుట్టిన రోజు, जन्म तारीख, जन्म दिनांक | **Only when on.** Behind `DOB_AGE`, default off. When on, it mostly removes ages #22 would have read; the added cues read a few more | 24 more tests and a property test over 1,500 generated sentences (a date more than three words from every cue, or behind a comma or full stop, never gives an age from a description); the cache has no date with a cue; `/match` on 101 cached queries against baselines saved from `7ad4402` before the change, guard and `DOB_AGE` off and on: all identical |
 | 22 | Narrows #21: "birth" in a document's name (birth certificate, जन्म प्रमाण पत्र, జనన ధృవీకరణ పత్రం) is no cue; a date with an issue, registration, application, receipt, validity or expiry word next to it is skipped; of several dates in a sentence only the one at the cue counts. Adds the cues पैदा हुआ/हुई, जन्मा/जन्मी, జన్మించాను/జన్మించింది | **Only when on.** Behind `DOB_AGE`, default off. When on, it mostly removes ages #21 would have read, but it also reads a few #21 missed (the added cues, the date at a cue among several) | 47 more tests and a property test over 1,500 generated sentences (a date used only with an event word never gives an age); the 222 cached understandings hold 2 dates, neither cued nor next to an event word; `/match` on 101 cached queries against baselines saved from `02f5a28` before the change, guard and `DOB_AGE` off and on: all identical |
 | 21 | Date of birth → age (`app/dob.py`): an empty age is worked out from a date of birth with a birth cue in its sentence and no relative named there, or from a date replying to the age question; low confidence when the day/month order changes the age. Shown as "derived" | **Only when on.** Behind `DOB_AGE`, default off. When on, a filled age reaches the matcher: high confidence can turn unknown age checks into passes or fails; low confidence can't fail a condition | 93 tests (every format, leap day, birthdays, ambiguity, cues and relatives, `/match` precedence, flag off unchanged) and a property test; corpus scan of 121 cached v4.1 understandings: 2 with an empty age and a date, neither cued, so nothing filled; `/match` on 101 cached queries against baselines saved from `43ec4b6` before the change, guard off and on, `DOB_AGE` off and on: all identical |
 | 20 | The why-row: a needs_checking scheme that no typed condition explains gets one more decisive "Couldn't check" row naming the path that set the status (`no_checkable_rules`, `nothing_about_you`, `registration_gate`, `other_condition`, `stricter_limit`); the invariant that every needs_checking card has a decisive non-pass row and every not_eligible card a fail | **No: display only.** Built after the status is set, from data the pipeline already has, which it only reads; nothing reads it | API tests for each path on fixture schemes; the invariant checked on every `/match` response the tests build; `/match` on 101 cached queries, flag off and on, against baselines saved from `c1a6b4a` before the change: only rows appended to `results[i].checks`, on exactly the 62 results that broke the invariant, and none breaks it now |
@@ -1693,13 +1697,153 @@ against which code, and where the scored run's understand outputs came from.
     not one.
   - **Only the listed event words count.** A date next to another document
     word ("Aadhaar copy 3/4/2015") counts when a birth cue is in its
-    sentence and it is the date nearest that cue.
+    sentence and it is the date nearest that cue. **Narrowed by #23:** in a
+    description the cue must now be right next to the date, so "copy"
+    breaks the link. A reply to the age question still reads it.
   - **A date of birth right next to an event word is skipped:** "DOB (as
     registered): 11/11/1987". That is the safe direction: the age stays
     unknown.
   - **"Nearest" is by characters,** so in a sentence with a cue between two
     dates, the closer date wins. A date of birth farther from its cue than
-    another date loses to it.
+    another date loses to it. **Narrowed by #23:** in a description, only
+    dates right next to a cue compete for it.
+- **Not done:** no dev measurement: the evaluation scripts don't take the
+  flag, and no gold row gives a date of birth. The test split must not be
+  re-scored.
+
+## 23. A birth cue counts only right next to its date (narrows #21, behind `DOB_AGE`)
+
+- **The gap in #22:** a birth cue anywhere in a sentence still made a date
+  in it count. "I was born in a village, my Aadhaar copy is 3/4/2015" gave
+  an age of 11.
+- **What** (2026-12-03; uncommitted at the time of writing), in
+  `backend/app/dob.py`:
+  - **Adjacency** (`_cue_next_to`, `_CUE_LINKS`, `_CUE_BREAK`): in a
+    description, a cue counts only right next to its date, before or after
+    it. At most three words may stand between them, and each must be a
+    linking word:
+    - English: on, the, of, is, was, in, my, date, I;
+    - Hindi: को, का, की, के, है, था, थी, हुआ, हुई, हुए, तिथि, तारीख, दिनांक,
+      मेरा, मेरी, मेरे, में, मैं;
+    - Telugu: న, నా, నేను, తేదీ, తేదీన, నాడు, లో, ది.
+
+    A colon, a dash or a bracket is not a word. A comma, semicolon, full
+    stop or danda breaks the link.
+  - **Which date a cue belongs to:** the nearest date it is next to that
+    isn't a document's. A description's date counts only if a cue next to
+    it belongs to it (`linked` in `candidates()`). So #22's rule for several
+    dates still holds, among the dates next to a cue.
+  - **Replies to the age question are unchanged:** a date counts unless a
+    relative or an event word rules it out, or its sentence has a cue that
+    belongs to another date (`attached`, as in #22). `counts()` states both
+    rules. A date's evidence now uses the cue next to it first, then, as
+    before, the cue in its sentence that belongs to it.
+  - **"born in Ranchi on 11/11/1987" gives no age.** This was a choice.
+    "Ranchi" is not a linking word, so it breaks the link.
+    - **Why this way:** a content word between a cue and a date is usually
+      what the date belongs to, as in "DOB card 3/4/2015" or "Birth record
+      3/4/2015". Letting any three words through would read those dates
+      again, and a wrong high-confidence age can fail an age condition.
+    - **What it costs:** a missed age stays unknown. The follow-up question
+      about age can still get it, and the same words as a reply give 39.
+    - "born on 11/11/1987 in Ranchi" gives 39.
+  - **New cues:**
+    - The two-word cues come first, so they win over their first word:
+      जन्म तारीख, जन्म दिनांक (and जन्म तिथि), జనన తేదీ, జన్మ తేదీ, పుట్టిన
+      తేదీ, పుట్టిన రోజు.
+    - Only జనన తేదీ reads a date #22 didn't. The others already counted
+      through their first word (जन्म, జన్మ, పుట్టిన), but now a cue that
+      follows its date is quoted whole in the evidence ("11-11-1987 నా
+      పుట్టిన రోజు").
+    - జనన alone stays no cue: it begins జనన ధృవీకరణ పత్రం, a birth
+      certificate.
+  - **`scripts/check_dob.py`:**
+    - one more reason: "no birth cue next to the date (other words, more
+      than 3 linking words, or a comma or full stop between)";
+    - per scope, a count of entries with a date whose cue is in its
+      sentence but not next to it, the dates #23 stopped counting.
+  - **`docs/HANDOFF.md`:** commit messages carry no type prefix, as in
+    `CLAUDE.md` rule 1. Docs only.
+- **Why:** before turning `DOB_AGE` on, a date should count only when its
+  own words say it is a date of birth. A cue elsewhere in the sentence is
+  about something else.
+- **Evidence:**
+  - **Baselines** were saved before any change, from `7ad4402` (#22
+    committed), with no uncommitted changes under `backend/` or `scripts/`:
+    `UNIT_GUARD` off and on × `DOB_AGE` off and on. Each had 101 answered,
+    20 refused and 0 invariant breaks.
+  - **Corpus** (`scripts/check_dob.py`, 2026-12-03): unchanged. 121 v4.1
+    entries, 98 with an empty age, and 2 with a date, neither cued. Dates
+    with a cue in the sentence but not next to them: 0 in both scopes. The
+    cache file was unchanged.
+  - **`/match` unchanged** (`scripts/check_match_unchanged.py`, each run
+    against the baseline with the same flags):
+
+    | `UNIT_GUARD` | `DOB_AGE` | Compared | Identical | Unexpected | Invariant breaks |
+    |---|---|---|---|---|---|
+    | off | off | 101 | 101 | 0 | 0 of 1,010 |
+    | off | on | 101 | 101 | 0 | 0 of 1,010 |
+    | on | off | 101 | 101 | 0 | 0 of 1,010 |
+    | on | on | 101 | 101 | 0 | 0 of 1,010 |
+
+  - **Tests** (`tests/backend/test_dob.py`, 164, up from 140):
+    - **The cases asked for:** "I was born in a village, my Aadhaar copy
+      is dated 3/4/2015" gives no age, as do the same words without
+      "dated", and with "and" for the comma. "I was born on 11 November
+      1987" gives 39.
+    - **"born in Ranchi"** gives none, against 39 for "born on 11/11/1987
+      in Ranchi". The same in Hindi (गाँव में) and Telugu (ఊరిలో): a place
+      between the cue and the date breaks the link, and a place outside
+      them doesn't.
+    - **Commas, full stops and dandas:** five sentences, the cue before
+      and after.
+    - **Three linking words** link, four don't. Also cues after the date in
+      Hindi and Telugu.
+    - **The added cues:** seven sentences, with their evidence. జనన alone
+      is still no cue.
+    - **Replies unchanged:** "born in Ranchi on 11/11/1987" gives 39 and
+      the Aadhaar sentence gives 11.
+    - **`check_dob.outcome`'s new reason.**
+    - **Property test** (`test_a_date_away_from_every_cue_never_gives_an_age`):
+      - 1,500 generated sentences in English, Hindi and Telugu, with the cue
+        before or after the date, in any format and script.
+      - Between cue and date: four to seven words (758), or up to three
+        linking words with a comma (355) or a full stop or danda (387).
+      - None gives an age from `from_description`.
+      - **The control:** the same cue and date with up to three linking
+        words give an age every time.
+      - Every one of the 1,500 still gives an age as a reply, so replies
+        are unchanged.
+    - **Two #22 tests changed,** because their sentences put a non-linking
+      word between a cue and its date:
+      - the link-length test now reads "issued on the date of the
+        05/06/1990 is my DOB";
+      - in the #22 property test, the cued controls now have the cue next
+        to the date, on the other side from the event word.
+
+      No other existing test changed.
+    - **Teeth:** against `7ad4402`'s dob.py and check_dob.py, 12 of the new
+      or changed tests fail.
+  - **Full suite:** 699 passed, 6 xfailed.
+- **Statuses:** **can change a status only when on** (behind `DOB_AGE`,
+  default off).
+  - **Off:** dob never runs, and output is unchanged (checked on the 101
+    cached queries, with the guard off and on).
+  - **On:** mostly fewer ages are read, so age checks #22 would have
+    passed or failed become unknown (needs_checking). జనన తేదీ reads a few
+    more, which can pass or fail an age check. A low-confidence age still
+    can't fail one.
+- **Consequences to know** (also in README's limitations and
+  PROJECT_STATUS §3.4 A):
+  - **Any content word breaks the link,** so some real dates of birth are
+    missed: "born in Ranchi on 11/11/1987", and "Date of birth as per my
+    Aadhaar: 11/11/1987" ("Aadhaar" is not a linking word). The age stays
+    unknown.
+  - **Replies are as permissive as before:** "My Aadhaar copy is 3/4/2015",
+    sent as the reply to the age question, gives 11, because the question
+    is the cue.
+  - **Only the listed cues count:** पैदाइश and జననం ("birth") are not
+    cues.
 - **Not done:** no dev measurement: the evaluation scripts don't take the
   flag, and no gold row gives a date of birth. The test split must not be
   re-scored.

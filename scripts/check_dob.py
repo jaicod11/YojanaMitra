@@ -10,8 +10,10 @@ understanding, looks for dates in the text the person typed:
 - how many have a date but already have an age (dob.py doesn't run then);
 - for each entry with an empty age and a date: what dob.py would fill in from
   the description (the age and its confidence) or why it wouldn't (no cue, a
-  relative named, a document or event word next to the date, not a valid
-  date of birth, dates that disagree).
+  relative named, a document or event word next to the date, no cue right
+  next to the date, not a valid date of birth, dates that disagree).
+- how many entries have a date with a birth cue in its sentence but not
+  right next to it: the dates #23 stopped counting.
 
 It makes no LLM call, loads no model and writes nothing. Entries are named by
 their gold id, or by their cache key when they are not a gold row, never by
@@ -46,6 +48,9 @@ def outcome(text, today):
     own = [c for c in own if not c["document"]]
     if not own:
         return "skipped", "a document or event word is next to the date (issued, registered, valid till, ...)"
+    if not any(c["linked"] for c in own):
+        return "skipped", ("no birth cue next to the date (other words, more than 3 linking words, or a comma or "
+                           "full stop between)")
     if not any(dob.counts(c, cue_required=True) for c in own):
         return "skipped", "not a valid date of birth (not a real date, in the future, or an age outside 1-110)"
     reading = dob.from_description(text, today)
@@ -82,6 +87,8 @@ def main():
               f"without {len(dated) - len(cued)})")
         print(f"  age given and a date in the text: {sum(1 for e in given if dob.candidates(e['text'], today))} "
               f"(dob.py doesn't run)")
+        apart = sum(1 for e in rows if any(c["cue"] and not c["linked"] for c in dob.candidates(e["text"], today)))
+        print(f"  a date with a birth cue in its sentence but not next to it (any age): {apart}")
         results = Counter()
         for e in sorted(dated, key=lambda e: label_for(e, labels)):
             kind, detail = outcome(e["text"], today)

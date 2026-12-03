@@ -55,8 +55,8 @@ Claude Code, not with code. A good prompt includes:
 
 > Don't commit; list changed files and suggest commit messages.
 
-Commit messages carry **no `Co-Authored-By` and no Claude attribution
-trailer**. The repo's `CLAUDE.md` says the same: never commit, push or
+Commit messages carry **no `Co-Authored-By`, no Claude attribution
+trailer and no type prefix** (no `feat:`, `fix:`). The repo's `CLAUDE.md` says the same: never commit, push or
 rebase; leave all changes uncommitted; list the changed files and suggest a
 commit message. The owner reviews and commits everything.
 

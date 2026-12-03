@@ -106,14 +106,20 @@ to "needs checking", never to "eligible" or "not eligible"
 and turned on with `DOB_AGE=1`. It runs after the unit guard and before
 corrections, and only when understand() left the age empty
 (`backend/app/dob.py`):
-- In the description, a date counts only with a birth cue in the same
-  sentence: born, birth, DOB, date of birth, जन्म, जन्मतिथि, जन्मा/जन्मी,
-  पैदा हुआ/हुई, జన్మ, జన్మించాను/జన్మించింది, పుట్టిన/పుట్టాను. If that
-  sentence names a relative (son, daughter, wife, husband, mother, father,
-  child, and their Hindi and Telugu forms), the date is skipped, because it
-  may be someone else's birthday.
+- In the description, a date counts only with a birth cue right next to
+  it. At most three linking words may stand between (on, the, of, is, my,
+  को, का, मेरा, న, నా, తేదీ, …), with no comma, full stop or danda. So
+  "I was born on 11 November 1987" gives 39, but "born in Ranchi on
+  11/11/1987" gives no age, and a cue elsewhere in the sentence doesn't
+  make a date count.
+- The cues: born, birth, DOB, date of birth, जन्म, जन्मतिथि, जन्म तारीख,
+  जन्म दिनांक, जन्मा/जन्मी, पैदा हुआ/हुई, జనన తేదీ, జన్మ, జన్మించాను/
+  జన్మించింది, పుట్టిన తేదీ, పుట్టిన రోజు, పుట్టాను.
+- If the date's sentence names a relative (son, daughter, wife, husband,
+  mother, father, child, and their Hindi and Telugu forms), the date is
+  skipped, because it may be someone else's birthday.
 - As the reply to a follow-up question about age, a bare date counts, since
-  the question is the cue.
+  the question is the cue. Where a cue stands in the reply doesn't matter.
 - A document's or an event's date is not a date of birth:
   - "birth" in a document's name is not a cue: birth certificate, birth
     cert, जन्म प्रमाण पत्र, జనన ధృవీకరణ పత్రం;
@@ -652,11 +658,15 @@ the per-row records rather than read from a metrics block.
 - **The date-of-birth step (`DOB_AGE`) reads only what it lists.** No cached
   query has a date of birth with a cue, so it has no measurement on real
   input.
-  - **Cues:** only the listed birth words count. For example, జనన తేదీ
-    ("date of birth" in Telugu) is not one.
-  - **Documents:** only the listed document names and event words are
-    recognised. A date next to another document word, such as "Aadhaar
-    copy 3/4/2015", counts if a birth cue is in its sentence.
+  - **Cues:** only the listed birth words count. For example, पैदाइश and
+    జననం (both "birth") are not cues.
+  - **Placement:** in a description, a cue must be next to its date. "born
+    in Ranchi on 11/11/1987" gives no age, because a word between a cue and
+    a date is usually what the date belongs to ("DOB card 3/4/2015"). The
+    follow-up question about age can still get the date.
+  - **Replies:** in a reply to the age question, a date counts wherever the
+    cue is, unless a relative or an event word rules it out. "My Aadhaar
+    copy is 3/4/2015" as that reply gives 11.
   - **The safe direction:** a missed date leaves the age unknown. A date of
     birth written right next to an event word is skipped too, for example
     "DOB (as registered): 11/11/1987".
@@ -819,13 +829,19 @@ cd frontend && npm run typecheck     # tsc --noEmit
     as an age reply;
   - document names, event words in English, Hindi and Telugu, several dates
     in one sentence, and the added Hindi and Telugu cues;
+  - a cue next to its date (at most three linking words, no comma or full
+    stop between), a place between them, and the same sentences as replies;
   - through `/match`: a correction overrides the derived age, and with the
     flag off the output is unchanged;
   - a property test: a low-confidence derived age never makes a check fail
     or a scheme "not eligible";
   - a property test over 1,500 generated sentences: a date used only with a
     document or event word never gives an age, even with a birth cue in the
-    sentence, while the same sentence without that word does.
+    sentence, while the same sentence without that word does;
+  - a property test over 1,500 generated sentences: in a description, a
+    date more than three words from every cue, or behind a comma or full
+    stop, never gives an age. With up to three linking words instead, it
+    does, and as a reply it always does.
 
 **Checks against the real data.** The tests can't read `data/`, so four
 read-only scripts check changes against it. None makes an LLM call:

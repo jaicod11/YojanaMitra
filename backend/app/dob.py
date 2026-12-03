@@ -5,16 +5,22 @@ understand-v4.1 (frozen) extracts an age only when the person states one, so
 unknown. This module reads such a date and works out the age.
 
 Where a date counts:
-- **In the description** (apply), only with a birth cue in the same
-  sentence: born, birth (birthday, date of birth), DOB / D.O.B., जन्म
-  (जन्मतिथि, जन्मदिन, जन्मा, जन्मी), पैदा हुआ / हुई, జన్మ (జన్మించాను,
-  జన్మించింది), పుట్టిన or పుట్టాను. Never when that sentence names a
-  relative (son, daughter, wife, husband, mother, father, child, and the
-  like, in English, Hindi and Telugu): it may be someone else's birthday. If
-  the dates that qualify give different ages, none is used.
+- **In the description** (apply), only with a birth cue right next to the
+  date (#23): at most three linking words between them (on, the, of, is,
+  my, को, का, मेरा, న, నా, తేదీ, ...), and no comma, full stop or danda. Any
+  other word breaks the link, so "born in Ranchi on 11/11/1987" gives no
+  age, and a cue elsewhere in the sentence doesn't make a date count. The
+  cues: born, birth (birthday, date of birth), DOB / D.O.B., जन्म (जन्मतिथि,
+  जन्मदिन, जन्मा, जन्मी, जन्म तारीख, जन्म दिनांक), पैदा हुआ / हुई, జనన తేదీ,
+  జన్మ (జన్మ తేదీ, జన్మించాను, జన్మించింది), పుట్టిన (పుట్టిన తేదీ,
+  పుట్టిన రోజు) and పుట్టాను. Never when the sentence names a relative
+  (son, daughter, wife, husband, mother, father, child, and the like, in
+  English, Hindi and Telugu): it may be someone else's birthday. If the
+  dates that qualify give different ages, none is used.
 - **As the reply to a follow-up question about age** (from_reply, called by
-  app/answers.py): a bare date counts, because the question is the cue. A
-  relative in the reply still rules it out.
+  app/answers.py): a bare date counts, because the question is the cue, and
+  where a cue stands in the reply doesn't matter. A relative in the reply
+  still rules it out.
 - **Never a document's or an event's date** (CHANGES_SINCE_FREEZE #22):
   - "birth" in a document's name is not a cue: birth certificate, birth
     cert, जन्म प्रमाण पत्र, జనన / జన్మ ధృవీకరణ పత్రం;
@@ -128,11 +134,27 @@ _DATE_PATTERNS = [
 
 # A birth cue. The Hindi and Telugu ones match to the end of their word
 # (जन्मा, जन्मतिथि, జన్మించాను), so evidence that ends at a cue ends at a word.
+# The two-word cues come first, so they win over their first word (#23):
+# जन्म तारीख / दिनांक / तिथि, జనన తేదీ, జన్మ తేదీ, పుట్టిన తేదీ / రోజు. జనన
+# alone is no cue: it begins జనన ధృవీకరణ పత్రం, a birth certificate.
 _CUE = re.compile(
     r"\bdate\s+of\s+birth\b|\bborn\b|\bbirth\w*|\bd\.?o\.?b\b\.?"
+    "|" + _START + r"(?:जन्म\s*(?:तारीख|दिनांक|तिथि)|(?:జనన|జన్మ)\s*తేదీ|పుట్టిన\s*(?:తేదీ|రోజు))[" + _INDIC + "]*"
     "|" + _START + "(?:जन्म|జన్మ|పుట్టిన|పుట్టాను)[" + _INDIC + "]*"
     "|" + _START + r"पैदा\s+हु(?:आ|ई|ए)[" + _INDIC + "]*",
     re.I)
+
+# A cue counts only right next to its date (#23): at most _MAX_LINKS of these
+# words between them ("born on the 11th", "date of birth is", "11/11/1987 को
+# मेरा जन्म", "1987న నేను జన్మించాను"). Any other word, or a comma, full stop
+# or danda, breaks the link: a word such as "card" or a place is usually what
+# the date belongs to instead.
+_CUE_LINKS = frozenset((
+    "on", "the", "of", "is", "was", "in", "my", "date", "i",
+    "को", "का", "की", "के", "है", "था", "थी", "हुआ", "हुई", "हुए", "तिथि", "तारीख", "दिनांक", "मेरा", "मेरी",
+    "मेरे", "में", "मैं",
+    "న", "నా", "నేను", "తేదీ", "తేదీన", "నాడు", "లో", "ది"))
+_CUE_BREAK = re.compile(r"[,;.!?।॥\n]")
 
 # "birth" in a document's name is not a cue: a birth certificate's date is
 # when it was issued, not when the person was born.
@@ -237,13 +259,13 @@ def _dates(text):
     return kept
 
 
-def _linked(between):
-    """Whether only linking words (at most _MAX_LINKS) stand in the text
-    between an event word and a date."""
-    if _CLAUSE_MARK.search(between):
+def _linked(between, links=_LINKS, breaks=_CLAUSE_MARK):
+    """Whether only linking words (at most _MAX_LINKS of links) stand in the
+    text between a word and a date, with no mark in breaks."""
+    if breaks.search(between):
         return False
     words = _LINK_WORD.findall(between)
-    return len(words) <= _MAX_LINKS and all(w.casefold() in _LINKS for w in words)
+    return len(words) <= _MAX_LINKS and all(w.casefold() in links for w in words)
 
 
 def _document(plain, start, end, left, right):
@@ -255,6 +277,13 @@ def _document(plain, start, end, left, right):
         return True
     after = _EVENT_AFTER.search(plain, end, right)
     return bool(after and _linked(plain[end:after.start()]))
+
+
+def _cue_next_to(plain, cue, start, end):
+    """Whether the cue at cue[0]:cue[1] is right next to the date at
+    start:end, on either side (#23)."""
+    between = plain[cue[1]:start] if cue[1] <= start else plain[end:cue[0]]
+    return _linked(between, _CUE_LINKS, _CUE_BREAK)
 
 
 def _gap(cue, start, end):
@@ -269,9 +298,14 @@ def candidates(text, today=None):
     - "relative": whether its sentence names a relative;
     - "document": whether an event word stands right next to it (issued on,
       को जारी, ...): the date is a document's or an event's;
-    - "attached": whether a birth cue belongs to it. Each cue belongs to the
-      nearest date in its sentence that isn't a document's, so of several
-      dates only the one at the cue is attached;
+    - "attached": whether a birth cue in its sentence belongs to it. Each cue
+      belongs to the nearest date in its sentence that isn't a document's,
+      so of several dates only the one at the cue is attached (#22; what a
+      reply to the age question uses);
+    - "linked": whether a birth cue right next to it belongs to it: at most
+      three linking words between, and no comma, full stop or danda. Each
+      cue belongs to the nearest such date that isn't a document's (#23;
+      what a description needs);
     - "reading": the Reading, or None when it isn't a valid date of birth
       (not a real date, in the future, or an age outside 1-110). Its
       evidence includes the cue that belongs to it, or else the nearest one.
@@ -290,24 +324,32 @@ def candidates(text, today=None):
     for start, end, kind, m in dates:
         left = max((b + 1 for b in bounds if b < start), default=0)
         right = min((b for b in bounds if b >= end), default=len(plain))
+        near = [c for c in cues if c[0] >= left and c[1] <= right]
         found.append({"start": start, "end": end, "kind": kind, "match": m, "left": left, "right": right,
-                      "near": [c for c in cues if c[0] >= left and c[1] <= right],
+                      "near": near, "next_to": [c for c in near if _cue_next_to(plain, c, start, end)],
                       "document": _document(plain, start, end, left, right)})
-    owner = {}
-    for cue in cues:
-        mine = [i for i, d in enumerate(found) if cue in d["near"] and not d["document"]]
-        if mine:
-            owner[cue] = min(mine, key=lambda i: (_gap(cue, found[i]["start"], found[i]["end"]), i))
+
+    def owners(key):
+        """{cue: the index of the nearest date, not a document's, whose key lists it}."""
+        out = {}
+        for cue in cues:
+            mine = [i for i, d in enumerate(found) if cue in d[key] and not d["document"]]
+            if mine:
+                out[cue] = min(mine, key=lambda i: (_gap(cue, found[i]["start"], found[i]["end"]), i))
+        return out
+
+    in_sentence, beside = owners("near"), owners("next_to")
     out = []
     for i, d in enumerate(found):
         start, end, near = d["start"], d["end"], d["near"]
-        own = [c for c in near if owner.get(c) == i]
+        own = [c for c in near if in_sentence.get(c) == i]
+        linked = [c for c in d["next_to"] if beside.get(c) == i]
         reading, span = _readings(d["kind"], d["match"], today), (start, end)
         if near:
-            cue = min(own or near, key=lambda c: _gap(c, start, end))
+            cue = min(linked or own or near, key=lambda c: _gap(c, start, end))
             span = (min(start, cue[0]), max(end, cue[1]))
         out.append({"cue": bool(near), "relative": bool(_RELATIVE.search(plain, d["left"], d["right"])),
-                    "document": d["document"], "attached": bool(own),
+                    "document": d["document"], "attached": bool(own), "linked": bool(linked),
                     "reading": reading and Reading(reading[1], reading[2], reading[0],
                                                    text[span[0]:span[1]].strip())})
     return out
@@ -315,12 +357,15 @@ def candidates(text, today=None):
 
 def counts(candidate, cue_required):
     """Whether a candidate is the person's own date of birth: a valid date,
-    no relative and no event word next to it, and the date a cue belongs to
-    when its sentence has one. Without a cue it counts only where none is
-    required (a reply to the age question)."""
+    with no relative in its sentence and no event word next to it.
+    - In a description (cue_required), a birth cue right next to it must
+      belong to it (#23).
+    - In a reply to the age question, the question is the cue: a date counts
+      unless its sentence has a cue that belongs to another date (#22)."""
     c = candidate
-    return bool(c["reading"] and not c["relative"] and not c["document"]
-                and (c["attached"] if c["cue"] else not cue_required))
+    if not c["reading"] or c["relative"] or c["document"]:
+        return False
+    return c["linked"] if cue_required else (c["attached"] or not c["cue"])
 
 
 def _find(text, today, cue_required):
