@@ -43,6 +43,8 @@ plain words, not literal or bureaucratic ones. "Scheme" is always योजन�
 | `results.found`, `results.count.*` | Written as "label: number" in Hindi and Telugu, so they read correctly for 1 and for many without plural forms. |
 | `value.no` | Telugu "కాదు" ("is not") fits yes/no fields such as BPL; "లేదు" ("there isn't") may read better for some of them. |
 | `clarify.round` | Word order changed: "सवाल 2 (कुल 3 में से)", "ప్రశ్న 2 (మొత్తం 3లో)". |
+| `speech.privacy` | Names the browser maker as "your browser's company" (ब्राउज़र की कंपनी, బ్రౌజర్ తయారీ సంస్థ); Chrome, Google, Safari and Apple stay in English letters, as people see them on screen. "Record" is the borrowed word (रिकॉर्ड, రికార్డ్), as on a phone's recorder. |
+| `speech.*`, `listen.*` | "Voice input" is said as "writing by speaking" (बोलकर लिखना, మాట్లాడి రాయడం), and Listen as plain "listen"/"stop" (सुनें/रोकें, వినండి/ఆపండి). |
 | `backend.notice` | The scheme name the person typed stays as they wrote it, usually in English letters, at the start of the sentence. |
 
 
@@ -70,8 +72,18 @@ plain words, not literal or bureaucratic ones. "Scheme" is always योजन�
 | `input.intro` | Tell us about your work, family, income, or needs in your own words. We’ll help identify schemes that may fit. | अपने काम, परिवार, आमदनी या ज़रूरतों के बारे में अपने शब्दों में बताइए। हम ऐसी योजनाएँ ढूँढने में मदद करेंगे जो आपके काम आ सकती हैं। | మీ పని, కుటుంబం, ఆదాయం లేదా అవసరాల గురించి మీ మాటల్లోనే చెప్పండి. మీకు సరిపోయే పథకాలను గుర్తించడంలో మేము సహాయం చేస్తాం. | no |
 | `input.label` | Describe your situation in a few sentences | कुछ वाक्यों में अपनी स्थिति बताइए | మీ పరిస్థితిని కొన్ని వాక్యాల్లో చెప్పండి | no |
 | `input.placeholder` | For example: I am a farmer in Andhra Pradesh with 2 acres of land. My daughter is studying in Class 11. | जैसे: मैं आंध्र प्रदेश का किसान हूँ, मेरे पास 2 एकड़ ज़मीन है। मेरी बेटी 11वीं कक्षा में पढ़ती है। | ఉదాహరణకు: నేను ఆంధ్రప్రదేశ్‌లో రైతును, నాకు 2 ఎకరాల భూమి ఉంది. నా కూతురు 11వ తరగతి చదువుతోంది. | no |
-| `input.voiceAria` | Voice input is coming soon | बोलकर बताने की सुविधा जल्द आएगी | మాట్లాడి చెప్పే సౌకర్యం త్వరలో వస్తుంది | no |
-| `input.voiceTitle` | Voice input — coming soon | बोलकर बताना — जल्द आ रहा है | మాట్లాడి చెప్పడం — త్వరలో | no |
+| `speech.start` | Start voice input | बोलकर लिखना शुरू करें | మాట్లాడి రాయడం మొదలుపెట్టండి | no |
+| `speech.stop` | Stop voice input | बोलकर लिखना बंद करें | మాట్లాడి రాయడం ఆపండి | no |
+| `speech.listening` | Listening… speak now | सुन रहे हैं… अब बोलिए | వింటున్నాం… ఇప్పుడు మాట్లాడండి | no |
+| `speech.stopped` | Stopped listening. Check the text, then send it yourself. | सुनना बंद हुआ। लिखा हुआ जाँच लें, फिर खुद भेजें। | వినడం ఆగింది. రాసినది సరిచూసుకుని, మీరే పంపండి. | no |
+| `speech.privacy` | Your browser’s maker turns your speech into text (Google in Chrome, Apple in Safari). YojanaMitra records nothing: the text only appears here, for you to check and send yourself. | आपकी आवाज़ को लिखे हुए शब्दों में आपके ब्राउज़र की कंपनी बदलती है (Chrome में Google, Safari में Apple)। YojanaMitra कुछ रिकॉर्ड नहीं करता: लिखा हुआ सिर्फ़ यहाँ दिखता है, ताकि आप उसे जाँचकर खुद भेजें। | మీ మాటను అక్షరాలుగా మార్చేది మీ బ్రౌజర్ తయారీ సంస్థ (Chromeలో Google, Safariలో Apple). YojanaMitra ఏదీ రికార్డ్ చేయదు: రాసినది ఇక్కడ మాత్రమే కనిపిస్తుంది, మీరు సరిచూసుకుని మీరే పంపడానికి. | no |
+| `speech.numberHint` | Please type the number in digits (for example 52): a number in words can’t be read. | कृपया संख्या अंकों में लिखिए (जैसे 52): शब्दों में लिखी संख्या पढ़ी नहीं जा सकती। | దయచేసి సంఖ్యను అంకెల్లో రాయండి (ఉదాహరణకు 52): మాటల్లో ఉన్న సంఖ్యను చదవలేం. | no |
+| `speech.error.permission` | The microphone is blocked. Allow it for this site in your browser’s settings, then try again. | माइक्रोफ़ोन की अनुमति नहीं है। ब्राउज़र की सेटिंग में इस साइट के लिए माइक्रोफ़ोन चालू करें, फिर दोबारा कोशिश करें। | మైక్రోఫోన్‌కు అనుమతి లేదు. బ్రౌజర్ సెట్టింగ్స్‌లో ఈ సైట్‌కు మైక్రోఫోన్ అనుమతించి, మళ్లీ ప్రయత్నించండి. | no |
+| `speech.error.noSpeech` | We didn’t hear anything. Check your microphone and try again. | कुछ सुनाई नहीं दिया। माइक्रोफ़ोन जाँचें और फिर कोशिश करें। | ఏమీ వినిపించలేదు. మైక్రోఫోన్ సరిచూసి మళ్లీ ప్రయత్నించండి. | no |
+| `speech.error.audioCapture` | No microphone was found, or another app is using it. | कोई माइक्रोफ़ोन नहीं मिला, या कोई दूसरा ऐप उसे इस्तेमाल कर रहा है। | మైక్రోఫోన్ కనిపించలేదు, లేదా వేరే యాప్ దాన్ని వాడుతోంది. | no |
+| `speech.error.network` | Voice input needs the internet: your browser sends the sound to its speech service. Check your connection and try again. | बोलकर लिखने के लिए इंटरनेट चाहिए: ब्राउज़र आवाज़ को अपनी सेवा तक भेजता है। कनेक्शन जाँचें और फिर कोशिश करें। | మాట్లాడి రాయడానికి ఇంటర్నెట్ కావాలి: బ్రౌజర్ మీ గొంతును తన సేవకు పంపుతుంది. కనెక్షన్ సరిచూసి మళ్లీ ప్రయత్నించండి. | no |
+| `speech.error.language` | This browser can’t take voice input in this language. Please type instead. | यह ब्राउज़र इस भाषा में बोलकर लिखना नहीं ले सकता। कृपया टाइप करें। | ఈ బ్రౌజర్ ఈ భాషలో మాట్లాడి రాయడాన్ని తీసుకోలేదు. దయచేసి టైప్ చేయండి. | no |
+| `speech.error.other` | Voice input stopped because of an error. Try again, or type instead. | किसी गड़बड़ी से बोलकर लिखना रुक गया। फिर कोशिश करें, या टाइप करें। | ఏదో లోపం వల్ల మాట్లాడి రాయడం ఆగిపోయింది. మళ్లీ ప్రయత్నించండి, లేదా టైప్ చేయండి. | no |
 | `input.privacy` | Do not include Aadhaar numbers or bank details. | आधार नंबर या बैंक की जानकारी न लिखें। | ఆధార్ నంబర్ లేదా బ్యాంక్ వివరాలు రాయకండి. | no |
 | `input.submit` | Find schemes | योजनाएँ खोजें | పథకాలు వెతకండి | no |
 | `loading.heading` | Understanding your situation... | आपकी स्थिति समझ रहे हैं... | మీ పరిస్థితిని అర్థం చేసుకుంటున్నాం... | no |
@@ -130,6 +142,10 @@ plain words, not literal or bureaucratic ones. "Scheme" is always योजन�
 | `card.documents` | Documents you may need | ये कागज़ात लग सकते हैं | అవసరమయ్యే పత్రాలు | no |
 | `card.date` | Scheme details as of {date} (myScheme) | योजना की जानकारी {date} की है (myScheme) | పథకం వివరాలు {date} నాటివి (myScheme) | no |
 | `card.noDate` | Scheme details date not available (myScheme) | योजना की जानकारी किस तारीख़ की है, पता नहीं (myScheme) | పథకం వివరాలు ఏ తేదీవో తెలియదు (myScheme) | no |
+| `listen.start` | Listen | सुनें | వినండి | no |
+| `listen.stop` | Stop | रोकें | ఆపండి | no |
+| `listen.startAria` | Listen to this scheme’s result | इस योजना का नतीजा सुनें | ఈ పథకం ఫలితాన్ని వినండి | no |
+| `listen.stopAria` | Stop reading this scheme’s result | इस योजना का नतीजा पढ़ना रोकें | ఈ పథకం ఫలితాన్ని చదవడం ఆపండి | no |
 | `note.notVerbatim` | (our reading of the scheme text — verify on the official page) | (योजना के पाठ को हमने ऐसे समझा है — सरकारी पेज पर पक्का कर लें) | (పథకం పాఠాన్ని మేము ఇలా అర్థం చేసుకున్నాం — అధికారిక పేజీలో సరిచూసుకోండి) | no |
 
 ## “How we checked this”

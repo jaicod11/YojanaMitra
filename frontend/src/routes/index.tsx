@@ -10,14 +10,15 @@ import {
   Languages,
   Leaf,
   LoaderCircle,
-  Mic,
   Search,
   ShieldCheck,
+  Square,
   TriangleAlert,
   Users,
+  Volume2,
   WifiOff,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
@@ -27,7 +28,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { CheckList } from "@/components/check-list";
 import { ClarifyPanel } from "@/components/clarify-panel";
 import { UnderstoodPanel } from "@/components/understood-panel";
+import { DictationNotes, MicButton } from "@/components/voice-input";
+import { useDictation } from "@/hooks/use-dictation";
 import { ApiError, REQUEST_TIMEOUT_MS, fetchMatches } from "@/lib/api";
+import { appendTranscript, cancelDictation } from "@/lib/dictation";
 import { nextFollowUp, type Answer, type FollowUp } from "@/lib/follow-up";
 import {
   I18nProvider,
@@ -41,6 +45,15 @@ import {
   type Locale,
 } from "@/lib/i18n";
 import type { Corrections } from "@/lib/profile-fields";
+import {
+  cardSegments,
+  readAloud,
+  readingId,
+  stopReading,
+  useReadingId,
+  useVoices,
+  voiceFor,
+} from "@/lib/read-aloud";
 import {
   LANGUAGE_BY_CODE,
   LANGUAGE_CODES,
@@ -111,6 +124,17 @@ function Index() {
     },
   });
 
+  /** Every request goes through here. A new request (a search, an answer, a
+   * correction, "Search again", a retry) stops any card being read aloud. */
+  function send(variables: MatchVariables) {
+    stopReading();
+    mutation.mutate(variables);
+  }
+
+  // A language switch stops reading aloud too, and so does leaving the page.
+  useEffect(() => stopReading(), [uiLocale]);
+  useEffect(() => () => stopReading(), []);
+
   /** The original description and language, with every answer and correction so far. */
   function followUp(nextAnswers: Answer[], nextCorrections: Corrections): MatchVariables {
     const variables: MatchVariables = { query: originalQuery, language: searchLanguage };
@@ -131,7 +155,7 @@ function Index() {
     setStopAsking(false);
     setCorrections({});
     setResponse(null);
-    mutation.mutate({ query: description, language });
+    send({ query: description, language });
   }
 
   // The question on screen, if any: at most MAX_CLARIFY_ROUNDS per search,
@@ -148,7 +172,7 @@ function Index() {
     const next = [...answers, { field: current.field, text }];
     setAnswers(next);
     setAnswer("");
-    mutation.mutate(followUp(next, corrections));
+    send(followUp(next, corrections));
   }
 
   /** "Update results" in the panel: this round's edits on top of the earlier
@@ -156,7 +180,7 @@ function Index() {
   function updateCorrections(changes: Corrections) {
     const next = { ...corrections, ...changes };
     setCorrections(next);
-    mutation.mutate(followUp(answers, next));
+    send(followUp(answers, next));
   }
 
   /** "Search again": the same search (description, answers and corrections
@@ -164,14 +188,15 @@ function Index() {
    * their language stay as they were. */
   function searchAgain() {
     const variables: MatchVariables = { ...followUp(answers, corrections), language };
-    mutation.mutate(variables);
+    send(variables);
   }
 
   function retry() {
-    if (mutation.variables) mutation.mutate(mutation.variables);
+    if (mutation.variables) send(mutation.variables);
   }
 
   function startOver() {
+    stopReading();
     mutation.reset();
     setQuery("");
     setOriginalQuery("");
@@ -272,8 +297,27 @@ function Header({ locale }: { locale: Locale }) {
   );
 }
 
-function InputScreen({ query, setQuery, onSubmit }: { query: string; setQuery: (value: string) => void; onSubmit: (event: FormEvent) => void }) {
-  const { t } = useI18n();
+function InputScreen({
+  query,
+  setQuery,
+  onSubmit,
+}: {
+  query: string;
+  setQuery: Dispatch<SetStateAction<string>>;
+  onSubmit: (event: FormEvent) => void;
+}) {
+  const { locale, t } = useI18n();
+  // A new search runs in the UI language, so the microphone listens in it.
+  // A final transcript goes into the box; only the person sends it.
+  const dictation = useDictation(locale, (text) =>
+    setQuery((current) => appendTranscript(current, text)),
+  );
+
+  function submit(event: FormEvent) {
+    dictation.cancel();
+    onSubmit(event);
+  }
+
   return (
     <section className="mx-auto flex max-w-4xl flex-col px-5 pb-20 pt-16 sm:px-8 sm:pt-24">
       <div className="max-w-3xl">
@@ -287,7 +331,7 @@ function InputScreen({ query, setQuery, onSubmit }: { query: string; setQuery: (
       </div>
 
       <form
-        onSubmit={onSubmit}
+        onSubmit={submit}
         className="mt-12 rounded-lg border border-border bg-card p-5 shadow-2xl shadow-background/30 sm:p-8"
       >
         <label
@@ -304,17 +348,9 @@ function InputScreen({ query, setQuery, onSubmit }: { query: string; setQuery: (
             placeholder={t("input.placeholder")}
             className="min-h-44 resize-none border-border bg-surface px-5 py-4 pr-14 text-lg leading-8 shadow-none placeholder:text-muted-foreground/80 focus-visible:ring-2"
           />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={t("input.voiceAria")}
-            title={t("input.voiceTitle")}
-            className="absolute bottom-4 right-4 size-10 text-primary hover:bg-accent"
-          >
-            <Mic className="size-5" />
-          </Button>
+          <MicButton dictation={dictation} className="absolute bottom-3 right-3" />
         </div>
+        <DictationNotes dictation={dictation} speechLocale={locale} />
         <div className="mt-5 flex flex-col-reverse items-start justify-between gap-4 sm:flex-row sm:items-center">
           <p className="text-sm leading-6 text-muted-foreground">{t("input.privacy")}</p>
           <Button type="submit" variant="hero" size="xl" disabled={!query.trim()} className="w-full sm:w-auto">
@@ -450,6 +486,9 @@ function ResultsScreen({
   const { t } = useI18n();
   const resultsLang = LANGUAGE_CODES[language];
   const uiLang = LANGUAGE_CODES[uiLanguage];
+  // Listen only where this device has a voice for the results' language.
+  const voices = useVoices();
+  const listenVoices = voices && voiceFor(voices, resultsLang) ? voices : null;
   const sortedResults = [...response.results].sort(
     (a, b) => statusOrder[a.status] - statusOrder[b.status]
   );
@@ -556,7 +595,9 @@ function ResultsScreen({
         </div>
       ) : (
         <div className="mt-8 grid gap-5">
-          {sortedResults.map((scheme) => <SchemeCard key={scheme.slug} scheme={scheme} />)}
+          {sortedResults.map((scheme) => (
+            <SchemeCard key={scheme.slug} scheme={scheme} voices={listenVoices} />
+          ))}
         </div>
       )}
       <p className="mt-8 text-sm leading-6 text-muted-foreground">{t("results.disclaimer")}</p>
@@ -617,7 +658,13 @@ function ConditionList({ items }: { items: Condition[] }) {
 /** One scheme. Labels are in the UI language. The scheme's name and its own
  * text (rule, conditions, documents) are English, as the corpus is; the
  * reason is in the language the results were searched in. */
-function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
+function SchemeCard({
+  scheme,
+  voices,
+}: {
+  scheme: SchemeMatch;
+  voices: SpeechSynthesisVoice[] | null;
+}) {
   const { locale, searchLocale, t } = useI18n();
   const status = statusDetails[scheme.status];
   const StatusIcon = status.icon;
@@ -645,6 +692,7 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
           <h2 className="mt-4 text-2xl font-bold text-card-foreground" lang="en">
             {scheme.scheme_name}
           </h2>
+          {voices && <ListenButton scheme={scheme} voices={voices} resultsLocale={searchLocale} />}
           <p
             className="mt-3 max-w-3xl text-base leading-7 text-muted-foreground"
             lang={searchLocale}
@@ -730,5 +778,52 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
         </p>
       </div>
     </article>
+  );
+}
+
+/** "Listen" / "Stop" on a card: reads the status and the reason in the
+ * results' language, then the scheme's name and documents in English
+ * (read-aloud.ts). Only one card reads at a time; starting stops any
+ * dictation, so the microphone doesn't pick up the speakers. */
+function ListenButton({
+  scheme,
+  voices,
+  resultsLocale,
+}: {
+  scheme: SchemeMatch;
+  voices: SpeechSynthesisVoice[];
+  resultsLocale: Locale;
+}) {
+  const { t } = useI18n();
+  const reading = useReadingId() === scheme.slug;
+  // The card going away stops its reading.
+  useEffect(
+    () => () => {
+      if (readingId() === scheme.slug) stopReading();
+    },
+    [scheme.slug],
+  );
+
+  function toggle() {
+    if (reading) {
+      stopReading();
+      return;
+    }
+    cancelDictation();
+    readAloud(scheme.slug, cardSegments(scheme, resultsLocale), voices);
+  }
+
+  return (
+    <Button
+      type="button"
+      variant={reading ? "default" : "outline"}
+      aria-pressed={reading}
+      aria-label={reading ? t("listen.stopAria") : t("listen.startAria")}
+      onClick={toggle}
+      className="mt-3 min-h-11 min-w-11 px-4"
+    >
+      {reading ? <Square aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+      {reading ? t("listen.stop") : t("listen.start")}
+    </Button>
   );
 }

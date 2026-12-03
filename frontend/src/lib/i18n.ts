@@ -69,8 +69,24 @@ const en = {
   "input.label": "Describe your situation in a few sentences",
   "input.placeholder":
     "For example: I am a farmer in Andhra Pradesh with 2 acres of land. My daughter is studying in Class 11.",
-  "input.voiceAria": "Voice input is coming soon",
-  "input.voiceTitle": "Voice input — coming soon",
+  // Voice input (dictation.ts): the mic, its status, its errors
+  "speech.start": "Start voice input",
+  "speech.stop": "Stop voice input",
+  "speech.listening": "Listening… speak now",
+  "speech.stopped": "Stopped listening. Check the text, then send it yourself.",
+  "speech.privacy":
+    "Your browser’s maker turns your speech into text (Google in Chrome, Apple in Safari). YojanaMitra records nothing: the text only appears here, for you to check and send yourself.",
+  "speech.numberHint":
+    "Please type the number in digits (for example 52): a number in words can’t be read.",
+  "speech.error.permission":
+    "The microphone is blocked. Allow it for this site in your browser’s settings, then try again.",
+  "speech.error.noSpeech": "We didn’t hear anything. Check your microphone and try again.",
+  "speech.error.audioCapture": "No microphone was found, or another app is using it.",
+  "speech.error.network":
+    "Voice input needs the internet: your browser sends the sound to its speech service. Check your connection and try again.",
+  "speech.error.language":
+    "This browser can’t take voice input in this language. Please type instead.",
+  "speech.error.other": "Voice input stopped because of an error. Try again, or type instead.",
   "input.privacy": "Do not include Aadhaar numbers or bank details.",
   "input.submit": "Find schemes",
 
@@ -133,6 +149,11 @@ const en = {
   "card.documents": "Documents you may need",
   "card.date": "Scheme details as of {date} (myScheme)",
   "card.noDate": "Scheme details date not available (myScheme)",
+  // Listen (read-aloud.ts)
+  "listen.start": "Listen",
+  "listen.stop": "Stop",
+  "listen.startAria": "Listen to this scheme’s result",
+  "listen.stopAria": "Stop reading this scheme’s result",
   "note.notVerbatim": "(our reading of the scheme text — verify on the official page)",
 
   // "How we checked this"
@@ -292,8 +313,22 @@ const hi: Translation = {
   "input.label": "कुछ वाक्यों में अपनी स्थिति बताइए",
   "input.placeholder":
     "जैसे: मैं आंध्र प्रदेश का किसान हूँ, मेरे पास 2 एकड़ ज़मीन है। मेरी बेटी 11वीं कक्षा में पढ़ती है।",
-  "input.voiceAria": "बोलकर बताने की सुविधा जल्द आएगी",
-  "input.voiceTitle": "बोलकर बताना — जल्द आ रहा है",
+  "speech.start": "बोलकर लिखना शुरू करें",
+  "speech.stop": "बोलकर लिखना बंद करें",
+  "speech.listening": "सुन रहे हैं… अब बोलिए",
+  "speech.stopped": "सुनना बंद हुआ। लिखा हुआ जाँच लें, फिर खुद भेजें।",
+  "speech.privacy":
+    "आपकी आवाज़ को लिखे हुए शब्दों में आपके ब्राउज़र की कंपनी बदलती है (Chrome में Google, Safari में Apple)। YojanaMitra कुछ रिकॉर्ड नहीं करता: लिखा हुआ सिर्फ़ यहाँ दिखता है, ताकि आप उसे जाँचकर खुद भेजें।",
+  "speech.numberHint":
+    "कृपया संख्या अंकों में लिखिए (जैसे 52): शब्दों में लिखी संख्या पढ़ी नहीं जा सकती।",
+  "speech.error.permission":
+    "माइक्रोफ़ोन की अनुमति नहीं है। ब्राउज़र की सेटिंग में इस साइट के लिए माइक्रोफ़ोन चालू करें, फिर दोबारा कोशिश करें।",
+  "speech.error.noSpeech": "कुछ सुनाई नहीं दिया। माइक्रोफ़ोन जाँचें और फिर कोशिश करें।",
+  "speech.error.audioCapture": "कोई माइक्रोफ़ोन नहीं मिला, या कोई दूसरा ऐप उसे इस्तेमाल कर रहा है।",
+  "speech.error.network":
+    "बोलकर लिखने के लिए इंटरनेट चाहिए: ब्राउज़र आवाज़ को अपनी सेवा तक भेजता है। कनेक्शन जाँचें और फिर कोशिश करें।",
+  "speech.error.language": "यह ब्राउज़र इस भाषा में बोलकर लिखना नहीं ले सकता। कृपया टाइप करें।",
+  "speech.error.other": "किसी गड़बड़ी से बोलकर लिखना रुक गया। फिर कोशिश करें, या टाइप करें।",
   "input.privacy": "आधार नंबर या बैंक की जानकारी न लिखें।",
   "input.submit": "योजनाएँ खोजें",
 
@@ -353,6 +388,10 @@ const hi: Translation = {
   "card.documents": "ये कागज़ात लग सकते हैं",
   "card.date": "योजना की जानकारी {date} की है (myScheme)",
   "card.noDate": "योजना की जानकारी किस तारीख़ की है, पता नहीं (myScheme)",
+  "listen.start": "सुनें",
+  "listen.stop": "रोकें",
+  "listen.startAria": "इस योजना का नतीजा सुनें",
+  "listen.stopAria": "इस योजना का नतीजा पढ़ना रोकें",
   "note.notVerbatim": "(योजना के पाठ को हमने ऐसे समझा है — सरकारी पेज पर पक्का कर लें)",
 
   "outcome.pass": "मेल खाती है",
@@ -502,8 +541,22 @@ const te: Translation = {
   "input.label": "మీ పరిస్థితిని కొన్ని వాక్యాల్లో చెప్పండి",
   "input.placeholder":
     "ఉదాహరణకు: నేను ఆంధ్రప్రదేశ్‌లో రైతును, నాకు 2 ఎకరాల భూమి ఉంది. నా కూతురు 11వ తరగతి చదువుతోంది.",
-  "input.voiceAria": "మాట్లాడి చెప్పే సౌకర్యం త్వరలో వస్తుంది",
-  "input.voiceTitle": "మాట్లాడి చెప్పడం — త్వరలో",
+  "speech.start": "మాట్లాడి రాయడం మొదలుపెట్టండి",
+  "speech.stop": "మాట్లాడి రాయడం ఆపండి",
+  "speech.listening": "వింటున్నాం… ఇప్పుడు మాట్లాడండి",
+  "speech.stopped": "వినడం ఆగింది. రాసినది సరిచూసుకుని, మీరే పంపండి.",
+  "speech.privacy":
+    "మీ మాటను అక్షరాలుగా మార్చేది మీ బ్రౌజర్ తయారీ సంస్థ (Chromeలో Google, Safariలో Apple). YojanaMitra ఏదీ రికార్డ్ చేయదు: రాసినది ఇక్కడ మాత్రమే కనిపిస్తుంది, మీరు సరిచూసుకుని మీరే పంపడానికి.",
+  "speech.numberHint": "దయచేసి సంఖ్యను అంకెల్లో రాయండి (ఉదాహరణకు 52): మాటల్లో ఉన్న సంఖ్యను చదవలేం.",
+  "speech.error.permission":
+    "మైక్రోఫోన్‌కు అనుమతి లేదు. బ్రౌజర్ సెట్టింగ్స్‌లో ఈ సైట్‌కు మైక్రోఫోన్ అనుమతించి, మళ్లీ ప్రయత్నించండి.",
+  "speech.error.noSpeech": "ఏమీ వినిపించలేదు. మైక్రోఫోన్ సరిచూసి మళ్లీ ప్రయత్నించండి.",
+  "speech.error.audioCapture": "మైక్రోఫోన్ కనిపించలేదు, లేదా వేరే యాప్ దాన్ని వాడుతోంది.",
+  "speech.error.network":
+    "మాట్లాడి రాయడానికి ఇంటర్నెట్ కావాలి: బ్రౌజర్ మీ గొంతును తన సేవకు పంపుతుంది. కనెక్షన్ సరిచూసి మళ్లీ ప్రయత్నించండి.",
+  "speech.error.language": "ఈ బ్రౌజర్ ఈ భాషలో మాట్లాడి రాయడాన్ని తీసుకోలేదు. దయచేసి టైప్ చేయండి.",
+  "speech.error.other":
+    "ఏదో లోపం వల్ల మాట్లాడి రాయడం ఆగిపోయింది. మళ్లీ ప్రయత్నించండి, లేదా టైప్ చేయండి.",
   "input.privacy": "ఆధార్ నంబర్ లేదా బ్యాంక్ వివరాలు రాయకండి.",
   "input.submit": "పథకాలు వెతకండి",
 
@@ -563,6 +616,10 @@ const te: Translation = {
   "card.documents": "అవసరమయ్యే పత్రాలు",
   "card.date": "పథకం వివరాలు {date} నాటివి (myScheme)",
   "card.noDate": "పథకం వివరాలు ఏ తేదీవో తెలియదు (myScheme)",
+  "listen.start": "వినండి",
+  "listen.stop": "ఆపండి",
+  "listen.startAria": "ఈ పథకం ఫలితాన్ని వినండి",
+  "listen.stopAria": "ఈ పథకం ఫలితాన్ని చదవడం ఆపండి",
   "note.notVerbatim": "(పథకం పాఠాన్ని మేము ఇలా అర్థం చేసుకున్నాం — అధికారిక పేజీలో సరిచూసుకోండి)",
 
   "outcome.pass": "సరిపోయింది",

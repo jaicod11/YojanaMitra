@@ -451,6 +451,101 @@ Telugu page about 121 KiB: one variable font file covers all four weights.
 three languages. Dates use the language's month names, also with Latin
 digits. This is display only: the numbers the API sends are not changed.
 
+## Voice
+
+**Speaking instead of typing.** The description box and the follow-up
+answer box each have a microphone button. The browser turns speech into
+text, and the page only puts that text into the box.
+- **Language:** the search's language (en-IN, hi-IN, te-IN). A follow-up
+  answer uses the original search's language, like the rest of the
+  follow-up, even after the page's language is switched.
+- **Interim and final words:** words that aren't final yet show on their
+  own dashed, italic line under the box. Final words are added to the box,
+  after anything already typed.
+- **Pauses:** a browser stops listening by itself at a pause. Until the
+  person presses Stop, the page starts it again, and words already captured
+  are not added twice.
+- **When it stops,** releasing the microphone: after 6 seconds with nothing
+  heard, after 2 minutes in all, on Stop, when the form is sent, on a new
+  search, when the tab is hidden, and when the box goes away. Each case is
+  tested.
+
+**Nothing is sent by itself.** The words stay in the box for the person to
+read, fix and send. Every search spends LLM quota, and a transcript can be
+wrong: a misheard number or place would be matched as if it were true.
+
+**Numbers said in words.** A follow-up question can ask for a number: age,
+income, land or disability percentage. If the answer came by voice and has
+no digit ("बावन", "fifty two"), it stays as it is, and one line asks for
+the number in digits. The backend reads a reply's number from its digits
+(Latin, Devanagari or Telugu), and the frontend converts nothing. A date
+of birth said aloud is fine: the backend reads dates.
+
+**Listen** on each result card reads the card with the browser's
+speechSynthesis.
+- **What is read, in order:** the status and the reason, in the results'
+  language. Then the scheme's name and its documents, with an English voice
+  (en-IN first, else any English voice), because those are the corpus's
+  English text. Each part carries its own `lang`.
+- **Which voice:** of equally good voices, one on the device comes before
+  an online one. Online voices, such as Chrome's "Google …" voices, send the
+  text to the browser's maker to be spoken.
+- **When it shows:** only once the device's voices have loaded, and only if
+  one of them speaks the results' language. Hindi is never read with an
+  English voice.
+- **One card at a time.** Reading stops on any new request (a search, an
+  answer, a correction, Search again), on a language switch, on Start over
+  and when the results go away.
+- **Mic and Listen exclude each other.** Starting the microphone stops the
+  reading, and Listen stops the microphone, so the microphone never picks up
+  the speakers.
+
+**Browsers.**
+- **Voice input** needs the Web Speech API's SpeechRecognition. Chrome,
+  Edge and Safari have it; Firefox doesn't, so it shows no microphone
+  button.
+- **API without a service:** some browsers have the API but no speech
+  service behind it (Brave, for example). They show the network or
+  permission message.
+- **Languages:** whether Hindi and Telugu work depends on the browser's
+  speech service. If it can't take the language, the page says so.
+- **Listen** works in all of them, but the voices are the device's own.
+  Hindi voices are common and Telugu ones are less so, so Telugu results may
+  have no Listen button.
+
+**The microphone needs HTTPS, or localhost.** Browsers allow the microphone
+only on a secure page. `http://localhost:8080` works for development.
+Opening the dev server from a phone through the laptop's address
+(`http://192.168.…`) does not: it shows the "microphone is blocked" message.
+A deployed site must be served over HTTPS.
+
+**Privacy.** The line under the microphone says who turns speech into text:
+the browser's maker (Google in Chrome, Apple in Safari; Edge uses
+Microsoft's service).
+- **The audio** goes from the browser to that service, under its maker's
+  terms, not to YojanaMitra.
+- **The page** records nothing and keeps no transcript: the text only goes
+  into the box.
+- **Once sent,** the text is the person's description, handled exactly
+  like typed text.
+
+**Accessibility.**
+- **The microphone button:**
+  - its label switches between "Start voice input" and "Stop voice input",
+    and it is `aria-pressed` while recording;
+  - a polite live region announces "Listening… speak now", then "Stopped
+    listening";
+  - recording shows a stop icon and that text, never colour alone.
+- **Both buttons** are native, so keyboard-operable, with 44 px targets.
+  Listen switches between Listen and Stop, with `aria-pressed`.
+- **The new strings** are in all three languages, in
+  [docs/TRANSLATIONS_REVIEW.md](docs/TRANSLATIONS_REVIEW.md), unreviewed.
+
+**Tested with fakes only.** The tests replace SpeechRecognition and
+speechSynthesis with scripted fakes in jsdom. Real recognition quality,
+especially in Hindi and Telugu, and each browser's quirks have not been
+tried on real devices.
+
 ## Results
 
 The classifier has final results. The matching pipeline has test-set results
@@ -962,6 +1057,30 @@ cd frontend && npm run typecheck     # tsc --noEmit
   - in the backend: the notice in each language, the English text
     unchanged, Tamil and Bengali falling back to English, and nothing else
     in the response changing with the language.
+- **Voice** (vitest and jsdom, with scripted fakes for SpeechRecognition and
+  speechSynthesis: no microphone, speaker or network):
+  - the recognition language for English, Hindi and Telugu, and the
+    follow-up box keeping the original search's language;
+  - interim words on their own line and final words in the box; listening
+    again after a pause without adding words twice, including a browser
+    that resends earlier finals;
+  - the stop after 6 s of silence and after 2 minutes;
+  - the microphone released on Stop, on submit, on Start over and Search
+    again, on a language switch, when the tab is hidden and on unmount,
+    even when the browser never says it has ended;
+  - nothing is sent by itself;
+  - no button where the API is missing;
+  - each error's message in all three languages;
+  - the button's label, `aria-pressed` and live region;
+  - the number hint (said in words: hint; with digits, typed, or for a
+    question that isn't a number: none), with nothing converted;
+  - Listen: the order of what is read and each part's `lang` and voice;
+    hidden until a voice for the results' language loads; one card at a
+    time; stopping on a new request, a language switch, Search again, Start
+    over and unmount;
+  - the microphone and Listen stopping each other;
+  - the Hindi and Telugu screens with the voice UI and Listen on, scanned
+    for English like every other screen.
 - **The unit guard:**
   - each rule, in English, Hindi and Telugu;
   - that it works on a copy;
@@ -1109,7 +1228,8 @@ Complete:
 - **Pipeline:** understanding, hybrid retrieval, matching, generation and
   post-processing, all frozen.
 - **App:** the FastAPI service and the React frontend, wired together and
-  run locally.
+  run locally, with voice input and Listen in the browser
+  ([Voice](#voice)).
 - **Classifier:** the category classifier and its evaluation.
 - **Test-set evaluation:** the single scored run on the 82 test rows, on
   2026-10-29. See [Test-set evaluation](#test-set-evaluation).

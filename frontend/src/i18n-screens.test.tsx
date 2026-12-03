@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError, fetchMatches, toMatchResponse, type ApiErrorKind } from "@/lib/api";
+import { cancelDictation } from "@/lib/dictation";
 import {
   LANGUAGE_NAMES,
   MESSAGES,
@@ -14,9 +15,18 @@ import {
   type MessageKey,
 } from "@/lib/i18n";
 import incomeTable from "@/lib/income-basis.json";
+import { stopReading } from "@/lib/read-aloud";
 import type { MatchResponse } from "@/lib/scheme-matches";
 import { Route as IndexRoute } from "@/routes/index";
 import { Route as RootRoute } from "@/routes/__root";
+import {
+  FakeRecognition,
+  fakeVoice,
+  installRecognition,
+  installSynthesis,
+  removeRecognition,
+  removeSynthesis,
+} from "@/test/fake-speech";
 
 // The whole page in Hindi and Telugu, with /match answered by fixtures: no
 // network. The scan below fails on any English UI text left on a screen.
@@ -66,6 +76,10 @@ beforeAll(() => {
 beforeEach(() => fetchMock.mockReset());
 afterEach(() => {
   cleanup();
+  cancelDictation();
+  stopReading();
+  removeRecognition();
+  removeSynthesis();
   act(() => setUiLanguage("en"));
   document.documentElement.lang = "en";
 });
@@ -552,6 +566,42 @@ describe.each(["hi", "te"] as const)("every screen in %s has no English UI text"
       clarifying_question: null,
     });
     expect(screen.getByText(tr(locale, "results.none.title"))).toBeTruthy();
+    expectNoEnglish(locale);
+  });
+
+  it("voice input and Listen: the microphone, what it says while listening, its errors, the number hint and Listen", async () => {
+    installRecognition();
+    installSynthesis([fakeVoice(`${locale}-IN`), fakeVoice("en-IN")]);
+    const said = {
+      hi: { interim: "मैं खेती", words: "डेढ़ लाख" },
+      te: { interim: "నేను వ్యవసాయం", words: "లక్షన్నర" },
+    }[locale];
+    renderPage();
+    // The input screen: idle, listening with interim words, then an error.
+    expect(screen.getByRole("button", { name: tr(locale, "speech.start") })).toBeTruthy();
+    expect(screen.getByText(tr(locale, "speech.privacy"))).toBeTruthy();
+    expectNoEnglish(locale);
+    fireEvent.click(screen.getByRole("button", { name: tr(locale, "speech.start") }));
+    act(() => FakeRecognition.last().result([[said.interim, false]]));
+    expect(screen.getByText(tr(locale, "speech.listening"))).toBeTruthy();
+    expectNoEnglish(locale);
+    act(() => {
+      FakeRecognition.last().error("not-allowed");
+      FakeRecognition.last().end();
+    });
+    expect(screen.getByRole("alert").textContent).toBe(tr(locale, "speech.error.permission"));
+    expectNoEnglish(locale);
+
+    // The results: a card being read, and the follow-up box with the hint.
+    await showResults(locale);
+    fireEvent.click(screen.getAllByRole("button", { name: tr(locale, "listen.startAria") })[0]!);
+    expect(screen.getByRole("button", { name: tr(locale, "listen.stopAria") })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: tr(locale, "speech.start") }));
+    act(() => FakeRecognition.last().result([[said.words, true]]));
+    expect(screen.getByText(tr(locale, "speech.numberHint"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: tr(locale, "speech.stop") }));
+    act(() => FakeRecognition.last().end());
+    expect(screen.getByText(tr(locale, "speech.stopped"))).toBeTruthy();
     expectNoEnglish(locale);
   });
 

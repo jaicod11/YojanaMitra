@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState, type FormEvent } from "react";
+import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ClarifyPanel } from "@/components/clarify-panel";
@@ -8,6 +9,7 @@ import { nextFollowUp, type Answer } from "@/lib/follow-up";
 import { I18nProvider, LOCALES, translate } from "@/lib/i18n";
 import incomeTable from "@/lib/income-basis.json";
 import { LANGUAGE_CODES, type Language, type MatchResponse } from "@/lib/scheme-matches";
+import { FakeRecognition, installRecognition, removeRecognition } from "@/test/fake-speech";
 
 afterEach(cleanup);
 
@@ -251,5 +253,62 @@ describe("ClarifyPanel income choices", () => {
     for (const button of screen.getAllByRole("button")) {
       expect(button.className).toMatch(/\bmin-h-11\b/);
     }
+  });
+});
+
+describe("ClarifyPanel voice input", () => {
+  afterEach(removeRecognition);
+
+  const QUESTIONS: Asking[] = [
+    { clarifying_question: "How old are you?", clarifying_field: "age" },
+    INCOME_QUESTION,
+  ];
+
+  it("has no microphone where the browser has no speech recognition", () => {
+    render(<Harness responses={QUESTIONS} onSend={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Start voice input" })).toBeNull();
+  });
+
+  it("sending the answer releases the microphone, even with the panel still on screen", () => {
+    installRecognition();
+    const onSend = vi.fn<(answers: Answer[]) => void>();
+    render(<Harness responses={QUESTIONS} onSend={onSend} language="Hindi" />);
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    const recognizer = FakeRecognition.last();
+    expect(recognizer.lang).toBe("hi-IN");
+    act(() => recognizer.result([["52", true]]));
+    expect(box().value).toBe("52");
+    fireEvent.click(screen.getByRole("button", { name: "Send your answer and update results" }));
+    expect(recognizer.aborts).toBe(1);
+    expect(FakeRecognition.micOn()).toBe(false);
+    expect(onSend).toHaveBeenLastCalledWith([{ field: "age", text: "52" }]);
+    // The next question: the microphone is off and ready again.
+    expect(screen.getByText(/^Question 2 of/)).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Start voice input" }).getAttribute("aria-pressed"),
+    ).toBe("false");
+  });
+
+  it("the number hint belongs to the answer said by voice, not to the next question", () => {
+    installRecognition();
+    render(<Harness responses={QUESTIONS} onSend={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Start voice input" }));
+    act(() => FakeRecognition.last().result([["fifty two", true]]));
+    const hint =
+      "Please type the number in digits (for example 52): a number in words can’t be read.";
+    expect(screen.getByText(hint)).toBeTruthy();
+    fireEvent.change(box(), { target: { value: "52" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send your answer and update results" }));
+    // Typed words for the income question get no voice hint.
+    fireEvent.change(box(), { target: { value: "two lakh" } });
+    expect(screen.queryByText(hint)).toBeNull();
+  });
+
+  it("the microphone is a 44 px button too", () => {
+    installRecognition();
+    render(<Harness responses={QUESTIONS} onSend={() => {}} />);
+    expect(screen.getByRole("button", { name: "Start voice input" }).className).toMatch(
+      /\bsize-11\b/,
+    );
   });
 });
