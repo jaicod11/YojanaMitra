@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import dob, generate, main, unit_guard
+from app import dob, fact_pairing, generate, main, unit_guard
 
 ROOT = Path(__file__).resolve().parents[2]
 # Stand-ins for what must never appear: another variable's value, a key.
@@ -67,29 +67,31 @@ def test_every_flag_a_module_defines_is_listed():
     defined = set()
     for path in (ROOT / "backend" / "app").glob("*.py"):
         defined |= set(re.findall(r'^FLAG = "([A-Z_]+)"', path.read_text(encoding="utf-8"), re.M))
-    assert defined == set(main.FEATURE_FLAGS) == {"UNIT_GUARD", "DOB_AGE"}
-    assert main.FEATURE_FLAGS == {unit_guard.FLAG: unit_guard.enabled, dob.FLAG: dob.enabled}
+    assert defined == set(main.FEATURE_FLAGS) == {"UNIT_GUARD", "DOB_AGE", "FACT_PAIRING"}
+    assert main.FEATURE_FLAGS == {unit_guard.FLAG: unit_guard.enabled, dob.FLAG: dob.enabled,
+                                  fact_pairing.FLAG: fact_pairing.enabled}
 
 
 def test_the_tests_start_with_every_flag_off():
     # conftest clears every listed flag, whatever the shell has set.
-    assert main.flag_states() == {"UNIT_GUARD": False, "DOB_AGE": False}
+    assert main.flag_states() == {"UNIT_GUARD": False, "DOB_AGE": False, "FACT_PAIRING": False}
 
 
 # ---------------------------------------------------------------------------
 # The startup log line
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("guard, dob_age, line", [
-    (None, None, "flags: UNIT_GUARD=off DOB_AGE=off"),
-    ("1", None, "flags: UNIT_GUARD=on DOB_AGE=off"),
-    (None, "1", "flags: UNIT_GUARD=off DOB_AGE=on"),
-    ("1", "1", "flags: UNIT_GUARD=on DOB_AGE=on"),
-    ("true", "0", "flags: UNIT_GUARD=off DOB_AGE=off"),       # on only for exactly "1", as the modules read them
+@pytest.mark.parametrize("guard, dob_age, pairing, line", [
+    (None, None, None, "flags: UNIT_GUARD=off DOB_AGE=off FACT_PAIRING=off"),
+    ("1", None, None, "flags: UNIT_GUARD=on DOB_AGE=off FACT_PAIRING=off"),
+    (None, "1", None, "flags: UNIT_GUARD=off DOB_AGE=on FACT_PAIRING=off"),
+    (None, None, "1", "flags: UNIT_GUARD=off DOB_AGE=off FACT_PAIRING=on"),
+    ("1", "1", "1", "flags: UNIT_GUARD=on DOB_AGE=on FACT_PAIRING=on"),
+    ("true", "0", "yes", "flags: UNIT_GUARD=off DOB_AGE=off FACT_PAIRING=off"),   # on only for exactly "1"
 ])
 def test_startup_logs_one_line_with_every_flag_and_its_state(monkeypatch, capsys, server_logging, no_warm_up,
-                                                             guard, dob_age, line):
-    set_flags(monkeypatch, UNIT_GUARD=guard, DOB_AGE=dob_age)
+                                                             guard, dob_age, pairing, line):
+    set_flags(monkeypatch, UNIT_GUARD=guard, DOB_AGE=dob_age, FACT_PAIRING=pairing)
     start_server()
     err = capsys.readouterr().err
     lines = [x for x in err.splitlines() if "flags:" in x]
@@ -98,7 +100,7 @@ def test_startup_logs_one_line_with_every_flag_and_its_state(monkeypatch, capsys
 
 
 def test_the_startup_line_holds_names_and_on_off_only(monkeypatch, capsys, server_logging, no_warm_up):
-    set_flags(monkeypatch, UNIT_GUARD="yes please", DOB_AGE="1")
+    set_flags(monkeypatch, UNIT_GUARD="yes please", DOB_AGE="1", FACT_PAIRING="1")
     start_server()
     err = capsys.readouterr().err
     line = next(x for x in err.splitlines() if "flags:" in x)
@@ -116,7 +118,7 @@ def test_the_line_comes_before_the_warm_up(monkeypatch, capsys, server_logging):
     set_flags(monkeypatch, UNIT_GUARD="1", DOB_AGE=None)
     with pytest.raises(RuntimeError, match="no index"):
         start_server()
-    assert "flags: UNIT_GUARD=on DOB_AGE=off" in capsys.readouterr().err
+    assert "flags: UNIT_GUARD=on DOB_AGE=off FACT_PAIRING=off" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -129,15 +131,16 @@ def client(monkeypatch):
     return TestClient(main.app)                 # no `with`: the lifespan doesn't run
 
 
-@pytest.mark.parametrize("guard, dob_age, flags", [
-    (None, None, {"UNIT_GUARD": False, "DOB_AGE": False}),
-    ("1", None, {"UNIT_GUARD": True, "DOB_AGE": False}),
-    (None, "1", {"UNIT_GUARD": False, "DOB_AGE": True}),
-    ("1", "1", {"UNIT_GUARD": True, "DOB_AGE": True}),
-    ("on", "true", {"UNIT_GUARD": False, "DOB_AGE": False}),
+@pytest.mark.parametrize("guard, dob_age, pairing, flags", [
+    (None, None, None, {"UNIT_GUARD": False, "DOB_AGE": False, "FACT_PAIRING": False}),
+    ("1", None, None, {"UNIT_GUARD": True, "DOB_AGE": False, "FACT_PAIRING": False}),
+    (None, "1", None, {"UNIT_GUARD": False, "DOB_AGE": True, "FACT_PAIRING": False}),
+    (None, None, "1", {"UNIT_GUARD": False, "DOB_AGE": False, "FACT_PAIRING": True}),
+    ("1", "1", "1", {"UNIT_GUARD": True, "DOB_AGE": True, "FACT_PAIRING": True}),
+    ("on", "true", "yes", {"UNIT_GUARD": False, "DOB_AGE": False, "FACT_PAIRING": False}),
 ])
-def test_health_lists_every_flag_as_true_or_false(monkeypatch, client, guard, dob_age, flags):
-    set_flags(monkeypatch, UNIT_GUARD=guard, DOB_AGE=dob_age)
+def test_health_lists_every_flag_as_true_or_false(monkeypatch, client, guard, dob_age, pairing, flags):
+    set_flags(monkeypatch, UNIT_GUARD=guard, DOB_AGE=dob_age, FACT_PAIRING=pairing)
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "flags": flags, "providers": []}

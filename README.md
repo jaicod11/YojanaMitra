@@ -243,6 +243,38 @@ limit is 40-79; you said 38".
   80% while the typed check used the 40% benchmark.
 - **Order:** eligible, then needs checking, then not eligible.
 
+**An optional fact pairing makes the "bears on what you told us" check the
+same in every language.** It is off by default and turned on with
+`FACT_PAIRING=1` (`backend/app/fact_pairing.py`).
+- **The problem it fixes:** step 4's model can pair one of the person's facts
+  with an unchecked condition, and an eligible scheme with such a pair
+  becomes needs checking. That only happened when the model's answer passed
+  validation. One cached search, made in three languages, gave rythu-bima as
+  needs checking in Hindi (the model paired "land acres: 2" with "The
+  applicant must own some piece of agricultural land under his/her name.")
+  and eligible in English and Telugu, whose answers had failed validation.
+- **What it does:** for every eligible scheme, whether the model explained it
+  or not, it reads the unchecked conditions ("Conditions to check" first).
+  If one clearly concerns a field the person gave, the scheme becomes needs
+  checking. The fields and the words that count:
+  - land: land, acre, hectare, agricultural land, pattadar;
+  - income: income, salary, earning;
+  - disability: disability, PwD, %;
+  - caste category: SC, ST, OBC (in capitals), caste.
+
+  Never age: in the cached searches every age condition it would have paired
+  was about someone else ("The age of the deceased breadwinner must have
+  been more than 18 years…").
+- **What it skips:** a field a passed check already covers, as step 4's
+  validator does, and a scheme the stricter-bound downgrade will move anyway,
+  which keeps that downgrade's own reason and row.
+- **What the person sees:** the code-written needs-checking reason, and the
+  same "How we checked this" row the model's pair gives (`other_condition`,
+  the condition and the person's value). So a scheme reads the same whichever
+  route downgraded it. A scheme the model already paired is left as it is,
+  so it never gets a second row.
+- **Downgrade-only:** eligible to needs checking, nothing else.
+
 **6. The person corrects what was understood.** The results page shows
 "What we understood about you": each field, with the person's own words it
 came from ("From your words: '…'"). The person can edit any field, add one
@@ -278,7 +310,12 @@ one "Update results" button re-runs the search with all of them
 It returns up to 10 schemes, each with:
 - status and reason;
 - conditions to check;
-- the cited clause;
+- the cited clause (`matched_clause`). It is shown without the spaces and
+  punctuation before its first word: the ": " the PDF parser left where it
+  split at an inline "Eligibility:" label, or a stray quote mark or dash.
+  Brackets stay, as in "(a) …". The clause a code-written reason quotes is
+  cleaned the same way. Display only: what is left is still word for word
+  the scheme's text;
 - the documents list;
 - the apply link;
 - `checks`: each condition the matcher checked, as `{field, outcome,
@@ -306,9 +343,10 @@ It returns up to 10 schemes, each with:
       person, and the scheme has conditions of its own. `rule_text` quotes
       one of them;
     - `other_condition`: something the person said bears on a condition
-      that isn't checked. Either the matcher's residual-touch rule found it
-      (the closest pair), or `explain()` paired them. `your_value` is their
-      words and `rule_text` the condition;
+      that isn't checked. The matcher's residual-touch rule found it (the
+      closest pair), `explain()` paired them, or, with `FACT_PAIRING=1`,
+      fact pairing did. `your_value` is what they said (their words, or a
+      field as in `"land acres: 2"`) and `rule_text` the condition;
     - `stricter_limit`: the scheme's text states a stricter limit than the
       one checked, and the person's answer doesn't meet it. `your_value` is
       their answer (e.g. `"age: 60"`) and `rule_text` that clause.
@@ -336,6 +374,14 @@ It also returns `profile_confidence`, one entry per understood field:
 
 A removed field is listed with a `null` value. With no corrections, the
 response is what it was before corrections existed, plus those two keys.
+
+**Identical requests share one run.** When a `/match` request arrives while
+an identical one is still running (the same description, language, answers,
+corrections and flags), it waits for the first to end, then answers from the
+caches the first wrote, with no LLM call of its own. This is what "Try again"
+after the frontend's 90 s timeout used to double. A waiter gives up after 120
+s and runs on its own, and the first ending with an error releases it too.
+Requests that differ in any of those never wait for each other.
 
 It also returns the follow-up question, when one is needed, and
 `clarifying_field`: the field it asks about, or `null` for the open
@@ -713,6 +759,13 @@ the per-row records rather than read from a metrics block.
 - **Input styles are untested.** Every English gold description uses a
   first-person word, so terse input like "farmer, AP, 2 acres" hasn't been
   evaluated. An age stated without a first-person word can be dropped.
+- **Fact pairing (`FACT_PAIRING`) reads words, not meaning.** A condition
+  pairs when it contains one of its field's words, so it can pair one the
+  person's value already meets, and it misses one in other words
+  ("landholding" is not "land"). Either way it only moves a scheme to needs
+  checking. It reads the scheme's conditions, which are English, so it
+  behaves the same for every search language. It has no evaluation beyond
+  the seven cached results it changes.
 - **The date-of-birth step (`DOB_AGE`) reads only what it lists.** No cached
   query has a date of birth with a cue, so it has no measurement on real
   input.
@@ -739,8 +792,9 @@ Setup:
   pinned in `frontend/.nvmrc`.
 - **Repo-root `.env`:** copy `.env.example` and fill in the Gemini and/or
   Groq API keys. `UNIT_GUARD=1` there, or in the environment, turns on the
-  unit guard, and `DOB_AGE=1` the date-of-birth step (see
-  [How it works](#how-it-works)). Both are off by default.
+  unit guard, `DOB_AGE=1` the date-of-birth step, and `FACT_PAIRING=1` the
+  fact pairing (see [How it works](#how-it-works)). All three are off by
+  default.
 - **`frontend/.env`:** must contain `VITE_API_BASE_URL=http://localhost:8000`.
   It is gitignored, so a fresh checkout has to create it. Vite reads it at
   start-up.
@@ -775,14 +829,14 @@ Open **http://localhost:8080**.
     the warm-up:
 
     ```
-    INFO:     flags: UNIT_GUARD=off DOB_AGE=on
+    INFO:     flags: UNIT_GUARD=off DOB_AGE=on FACT_PAIRING=off
     ```
 
   - `/health` reports them as true or false:
 
     ```bash
     curl -s http://localhost:8000/health | python -m json.tool
-    # "flags": {"UNIT_GUARD": false, "DOB_AGE": true}, ...
+    # "flags": {"UNIT_GUARD": false, "DOB_AGE": true, "FACT_PAIRING": false}, ...
     ```
 
   A flag is on only when its value is exactly `1`. Both places read the
@@ -939,6 +993,39 @@ cd frontend && npm run typecheck     # tsc --noEmit
     stop, never gives an age. With up to three linking words instead, it
     does, and as a reply it always does.
 
+- **Fact pairing** (`tests/backend/test_fact_pairing.py`), on schemes
+  written into the test corpus with the real condition texts of rythu-bima,
+  afag, ysrjk and nfbs, and the real matcher, post-processing and response
+  code:
+  - the seven cached results it changes (rythu-bima in English and Telugu,
+    afag for gold_012, ysrjk four times): eligible with the flag off;
+    needs checking with it on, with one row added last, the code-written
+    reason, and every other field the same;
+  - nfbs's "deceased breadwinner" conditions: no change for any of six
+    cached profiles, nor with every field given;
+  - rythu-bima in English, Hindi and Telugu, whichever of them the model's
+    answer validated for: the same status and the same single row;
+  - the words for each field, a field a passed check covers, and a scheme
+    the stricter-bound downgrade moves keeping its own row;
+  - a property test over generated schemes and profiles: only eligible
+    becomes needs checking, never not eligible, the inputs are unchanged,
+    and through `/match` the checks invariant holds.
+- **Identical requests** (`tests/backend/test_single_flight.py`), with a
+  thread-safe fake provider that holds a call until the test lets it go:
+  - two identical concurrent requests, and eight, make one understand and
+    one explain call, and get the same answer;
+  - an exception in the first, or a 422, releases the waiter, which then
+    runs normally;
+  - different requests (description, language, answer, correction) don't
+    wait for each other;
+  - a waiter gives up after the bounded wait and runs on its own;
+  - nothing is left in the lock map after any of them.
+- **Quoted clauses** (`tests/backend/test_clause_cleanup.py`): the
+  characters removed and the ones kept (brackets, numbering, a clause that is
+  only punctuation); the template's quoted clause in English, Hindi and
+  Telugu, and a model's reason left alone; through `/match`, the clause is
+  still part of the scheme's text, and every status, check and other field
+  is the same as without the cleanup.
 - **Feature flags** (`tests/backend/test_flags.py`):
   - every `FLAG` a module defines is listed in `main.FEATURE_FLAGS`, and
     each test starts with all of them off, whatever the shell has set;
@@ -970,8 +1057,9 @@ read-only scripts check changes against it. None makes an LLM call:
   - The baseline is kept outside the repo, in
     `~/.cache/yojanamitra/match_baseline.json`, because it holds what people
     typed.
-  - `--unit-guard` and `--dob-age` run with `UNIT_GUARD=1` and `DOB_AGE=1`.
-    Without them, the run sets both flags to off.
+  - `--unit-guard`, `--dob-age` and `--fact-pairing` run with
+    `UNIT_GUARD=1`, `DOB_AGE=1` and `FACT_PAIRING=1`. Without them, the run
+    sets those flags to off.
 
 **The data comes from synthetic fixtures** in `tests/fixtures/`: six scheme
 records, their constraint records and chunks, in the same shapes as

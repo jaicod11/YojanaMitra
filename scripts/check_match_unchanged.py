@@ -23,8 +23,9 @@ folder, the app reads the copies, and the script checks the copies are
 unchanged afterwards. Retrieval runs for real, so bge-m3 and the FAISS index
 are loaded, with the Hugging Face Hub offline (HF_HUB_OFFLINE=1).
 
-UNIT_GUARD is forced off unless --unit-guard is given, and DOB_AGE unless
---dob-age is given. The baseline records which.
+UNIT_GUARD is forced off unless --unit-guard is given, DOB_AGE unless
+--dob-age is given, and FACT_PAIRING unless --fact-pairing is given. The
+baseline records which.
 
 The baseline holds the responses, and so what people typed into the cached
 queries. It is therefore written outside the repo by default
@@ -151,6 +152,7 @@ def allowed_paths(args):
 def run(args):
     os.environ["UNIT_GUARD"] = "1" if args.unit_guard else "0"
     os.environ["DOB_AGE"] = "1" if args.dob_age else "0"
+    os.environ["FACT_PAIRING"] = "1" if args.fact_pairing else "0"
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
     sys.path.insert(0, str(ROOT / "backend"))
@@ -187,7 +189,7 @@ def run(args):
         if args.limit:
             entries = entries[:args.limit]
         print(f"{len(entries)} cached {understand.PROMPT_VERSION} queries; UNIT_GUARD={os.environ['UNIT_GUARD']}, "
-              f"DOB_AGE={os.environ['DOB_AGE']}")
+              f"DOB_AGE={os.environ['DOB_AGE']}, FACT_PAIRING={os.environ['FACT_PAIRING']}")
 
         for i, entry in enumerate(entries, 1):
             label = label_for(entry, labels)
@@ -231,6 +233,7 @@ def main():
     ap.add_argument("--limit", type=int, help="only the first N cached queries (by cache key)")
     ap.add_argument("--unit-guard", action="store_true", help="run with UNIT_GUARD=1 (default: forced off)")
     ap.add_argument("--dob-age", action="store_true", help="run with DOB_AGE=1 (default: forced off)")
+    ap.add_argument("--fact-pairing", action="store_true", help="run with FACT_PAIRING=1 (default: forced off)")
     ap.add_argument("--allow", action="append", metavar="PATH",
                     help="an exact JSON path that may differ, e.g. profile_confidence[0].source (repeatable)")
     ap.add_argument("--allow-file", action="append", type=Path, metavar="FILE",
@@ -241,7 +244,8 @@ def main():
     responses, refused, broken = run(args)
     report_broken(responses, broken)
     state = {"saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **code_state(),
-             "unit_guard": args.unit_guard, "dob_age": args.dob_age, "refused": sorted(refused)}
+             "unit_guard": args.unit_guard, "dob_age": args.dob_age, "fact_pairing": args.fact_pairing,
+             "refused": sorted(refused)}
 
     if args.save:
         args.baseline.parent.mkdir(parents=True, exist_ok=True)
@@ -262,6 +266,9 @@ def main():
     if baseline.get("dob_age", False) != args.dob_age:      # baselines before #21 ran with it off
         print("note: the baseline was saved with DOB_AGE "
               f"{'on' if baseline.get('dob_age') else 'off'}; differences are expected")
+    if baseline.get("fact_pairing", False) != args.fact_pairing:    # baselines before #26 ran with it off
+        print("note: the baseline was saved with FACT_PAIRING "
+              f"{'on' if baseline.get('fact_pairing') else 'off'}; differences are expected")
 
     old = baseline["responses"]
     only_old = sorted(old[k]["label"] for k in set(old) - set(responses))

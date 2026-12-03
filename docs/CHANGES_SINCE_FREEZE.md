@@ -1988,6 +1988,258 @@ against which code, and where the scored run's understand outputs came from.
 - **Not done:** a native speaker hasn't reviewed the hi and te notice yet
   (`docs/TRANSLATIONS_REVIEW.md`).
 
+## 26. Fact pairing: the relevance check made in code (`backend/app/fact_pairing.py`, behind `FACT_PAIRING`)
+
+- **What** (2026-12-03; uncommitted at the time of writing):
+  - **New module `backend/app/fact_pairing.py`.** `main.run_match()` applies
+    it between `collect()` and `finalize()`, only when `FACT_PAIRING` is
+    exactly "1". It is listed in `main.FEATURE_FLAGS`, so it shows in the
+    start-up line and in `/health` (#24).
+  - **The rule.** For every result still eligible after `explain()`,
+    whether the LLM explained it, the template did, or it ranked past the
+    five `explain()` covers:
+    - it reads the unverified conditions, the ones "Conditions to check"
+      shows (`postprocess.caveats_for`) first;
+    - a condition pairs with a field the person gave when it contains one
+      of that field's words: land (land, acre, hectare, agricultural land,
+      pattadar), income (income, salary, earning), disability (disability,
+      PwD, %) and caste category (SC, ST, OBC in capitals; caste in any
+      case). Never age;
+    - a field a passed check covers is skipped, by the rule path 5's
+      validator applies (`generate._CHECKED_KEYS` over `generate._passed`);
+    - a result `finalize()` will downgrade anyway (a stricter bound among
+      its caveats) is skipped, so it keeps that path's own reason and
+      `stricter_limit` row.
+  - **What a paired result gets:**
+    - status needs_checking;
+    - `generate.fallback_reason()`'s needs-checking template as its reason,
+      and that template's citation. Without this the card would say "Every
+      condition we could check is met";
+    - `fact_pair`, in `explain()`'s `relevant_unverified` shape
+      (`condition`, `fact`, `fact_field`). The fact is worded by
+      `generate._fact_value`, e.g. "land acres: 2".
+  - **`main.status_check`** shows `fact_pair` as the row path 5's pair
+    gives: `other_condition`, the person's value, the condition. A result
+    path 5 already paired is needs_checking before fact pairing runs, so it
+    is left alone and never gets a second row.
+  - **`scripts/check_match_unchanged.py`** takes `--fact-pairing`. Without
+    it, the run sets `FACT_PAIRING=0`. The baseline records the flag.
+- **Why:** a scheme's status depended on whether the LLM's answer for it
+  validated. Path 5 (`explain()`'s `relevant_unverified`) pairs a fact with
+  an unchecked condition only in an answer that passed validation, so a
+  scheme whose answer fell back to the template was never paired.
+  - **The case:** one cached search, made in Hindi, English and Telugu. In
+    Hindi rythu-bima was needs_checking: the model paired "land acres: 2"
+    with "The applicant must own some piece of agricultural land under
+    his/her name." In English and Telugu both answers failed validation,
+    and rythu-bima stayed eligible.
+  - **Diagnosed in process, with no LLM call** (scratch copies of the
+    caches, every provider call refused). Two rules were measured over all
+    cached queries before this was written. This is the second, A2,
+    without age: every age pair in the cache was a condition about someone
+    else, such as nfbs's "The age of the deceased breadwinner must have
+    been more than 18 years and less than 60 years."
+- **Evidence:**
+  - **Baselines** were saved before any change, from `93d8cc5`, with no
+    uncommitted changes under `backend/` or `scripts/`: `UNIT_GUARD` off and
+    on × `DOB_AGE` off and on. Each had 110 answered, 20 refused and 0
+    invariant breaks.
+  - **`FACT_PAIRING` off** (`scripts/check_match_unchanged.py`): see #28.
+    The only differences are #28's quoted-clause text.
+  - **`FACT_PAIRING` on:** each of the four `UNIT_GUARD` × `DOB_AGE`
+    combinations was saved with `--fact-pairing --save` to a scratch file
+    outside the repo, and compared with the baseline per query and scheme
+    (not per index, since a status change reorders results). The four came
+    out the same:
+    - **exactly the 7 expected results change, eligible → needs_checking:**
+      ysrjk for `cache:4b9f7a90259f`, `cache:855a3fb04bb9`,
+      `cache:c012eb79ce94` (hi) and gold_001; rythu-bima for
+      `cache:53f462a6af3e` (en) and `cache:5f088c3fa27e` (te); afag for
+      gold_012;
+    - **each keeps its old rows in order, plus one row:** `other_condition`,
+      outcome unknown, decisive, `rule_verbatim` true. `your_value` is "land
+      acres: 2" (afag: "land acres: 1.2"), and `rule_text` is the land
+      condition: rythu-bima's "The applicant must own some piece of
+      agricultural land under his/her name.", afag's "Farmers may be
+      required to own agricultural land in the state…", ysrjk's "…Lands
+      falling in these villages are not eligible under the scheme…";
+    - **each reason is now the needs-checking template** in the search's
+      language (en, te, hi), and none says "Every condition we could check
+      is met". `matched_clause` is unchanged for ysrjk; for rythu-bima only
+      #28's ": " goes; for afag it is now the template's citation (the first
+      eligibility clause) in place of the model's;
+    - **nothing else changes,** apart from #28's text in sl (gold_062) and
+      aasra (gold_096). In 5 queries the downgraded result moves below the
+      results still eligible (`finalize()`'s order);
+    - **0 of 1,100 invariant breaks** in each run.
+
+    `check_match_unchanged.py --fact-pairing --unit-guard --dob-age`
+    against the baseline, with #28's allowed paths: 110 compared, 101
+    identical, 9 with allowed differences, and 7 with unexpected ones,
+    which are exactly the 7 queries above. It counts 7 `status` paths; the
+    other paths are the moved results' fields at their new indices.
+  - **Tests** (`tests/backend/test_fact_pairing.py`, 62). Schemes are
+    written into the test corpus with the real condition texts of
+    rythu-bima, afag, ysrjk and nfbs. The real matcher, post-processing and
+    response code run on them; understand, retrieval, explain and the
+    question are stubbed:
+    - **the 7 cached results** (rythu-bima en and te, afag for gold_012,
+      ysrjk for 4 queries), with what `explain()` returned for each
+      (template or validated answer): eligible with the flag off; with it
+      on, needs_checking, the old rows plus one `other_condition` row last,
+      a reason that doesn't claim eligibility, and the other fields the
+      same;
+    - **nfbs:** the deceased breadwinner's conditions, for six cached
+      profiles and for one that gives every field: the response is
+      identical with the flag on;
+    - **rythu-bima in en, hi and te,** as cached (hi paired by path 5, en
+      and te from the template) and two other mixes. With the flag off it
+      reproduces the bug (en and te eligible, hi needs_checking). With it
+      on, all three are needs_checking, with the same single row;
+    - **the words:** each field's words, words that must not count
+      ("landholding", "island", "salaried", a lower-case "st"), and no age;
+    - **a field a passed check covers** (land, income, SC, PwD) is skipped,
+      and the same condition pairs on a scheme that doesn't check it;
+    - **a scheme the stricter bound downgrades** keeps its `stricter_limit`
+      row, and the response is the same with the flag off;
+    - **a property test:** 8 seeds × 25 random profiles over generated
+      schemes. `apply()` only moves eligible to needs_checking, never
+      changes its inputs, and only pairs a field that was given. After
+      `finalize()`, no status moves up or to not_eligible;
+    - **the invariant through `/match`:** 4 seeds × 10 random searches with
+      the flag on and off. Each changed result has the old rows plus
+      `other_condition`, and conftest checks every response;
+    - the flag is on only for exactly "1", and is off by default.
+  - **`tests/backend/test_flags.py`** now expects three flags in the
+    registry, the start-up line and `/health` (17 tests, from 15).
+  - **Full suite:** 864 passed, 6 xfailed.
+- **Statuses:** **can change a status, only when `FACT_PAIRING=1`;**
+  eligible → needs_checking only. With the flag off, `/match` is unchanged
+  (the comparisons above). It is off by default; turning it on is the
+  owner's decision.
+- **Not done:**
+  - no dev evaluation with the flag on: the evaluation scripts don't take
+    it, and any run would need asking first;
+  - the words are English, and match the scheme's conditions, which are
+    English, never the person's text. A condition in other words is missed
+    ("landholding"), and one the person's value already meets still pairs.
+    Either way the scheme can only become needs_checking.
+
+## 27. Identical `/match` requests share one run (`main.py`)
+
+- **What** (2026-12-03; uncommitted at the time of writing):
+  - **`match_schemes()`**, the `POST /match` route, is now a wrapper. The
+    pipeline moved unchanged into `run_match()`.
+  - **`request_key()`** is a sha256 of what the response depends on: the
+    stripped query, the language as it runs (an unknown one is "en"), the
+    answers (with a clarification), the corrections and `flag_states()`.
+  - **The first request** with a key adds an event to `_IN_FLIGHT`, runs
+    `run_match()`, and in a `finally` removes the entry and sets the event.
+    So a run that raises, a 422 included, releases its waiters too.
+    `_IN_FLIGHT` has its own lock.
+  - **A repeat** with the same key waits on that event, then calls
+    `run_match()` itself. By then understand's, explain's and the question's
+    answers are in their caches, so it makes no LLM call. It waits at most
+    `SINGLE_FLIGHT_WAIT_S` (120 s, longer than the frontend's 90 s timeout).
+    After that it logs a warning and runs on its own.
+- **Why:** the duplicate LLM calls found on 2026-12-03 came from the
+  frontend's 90 s timeout and its "Try again". The retry sends the identical
+  request while the server is still running the first. The server doesn't
+  cancel an abandoned request, and nothing made the two share a run. The
+  duplicate cache writes were 19 s, 2 min 6 s, 12 s and 1 s apart.
+- **Evidence:**
+  - **`/match` unchanged:** the comparisons in #28 run through this wrapper.
+    Their only differences are #28's quoted-clause text (and, with
+    `FACT_PAIRING=1`, #26's).
+  - **Tests** (`tests/backend/test_single_flight.py`, 13). `understand()`
+    and `explain()` run for real on a thread-safe fake provider that can
+    hold a call until the test releases it:
+    - **two identical concurrent requests:** exactly one understand call
+      and one explain call, and equal responses. Eight do the same;
+    - **an exception in the first** (a `RuntimeError` from its LLM call, and
+      separately a 422) releases the waiter, which runs normally and
+      answers;
+    - **different requests** (description, language, clarification,
+      correction) finish while the first is held, and never wait;
+    - **the bounded wait:** with `SINGLE_FLIGHT_WAIT_S` at 0.2 s, the
+      waiter gives up, logs the warning and answers while the first is
+      still held;
+    - `_IN_FLIGHT` is empty after every test;
+    - **`request_key`:** the same for surrounding spaces, an unknown
+      language and a blank clarification; different for the description,
+      language, answers, clarification, corrections and a flag.
+    - Run 15 more times in a row, all passed.
+  - **Full suite:** 864 passed, 6 xfailed.
+- **Statuses:** **cannot change a status.** A repeat runs the same
+  `run_match()` on the same inputs. Waiting only changes when it runs, and
+  whether its LLM steps find a cache entry or make the call, which the
+  cache makes the same answer.
+- **Not done:**
+  - the lock is per process, like the caches it relies on. Several uvicorn
+    workers would each run their own;
+  - a repeat that gives up after 120 s still makes its own calls;
+  - the frontend's timeout and its retry are unchanged.
+
+## 28. Quoted clauses without leading punctuation (`main.py`, display only)
+
+- **What** (2026-12-03; uncommitted at the time of writing):
+  - **`clean_clause()`** removes leading spaces and `: ; , . - – — ' " “ ” ‘ ’`
+    from `matched_clause`. That is the set `postprocess.quotable` strips
+    from a caveat (`_LEADING_JUNK`). Brackets and numbering stay ("(a)
+    AICTE-approved institutes…"). A clause that is nothing but those
+    characters is left as it is.
+  - **`clean_reason()`** cleans the clause a code template quotes in a
+    reason (`generate.FALLBACK`'s "clause" text, in en, hi and te) the same
+    way. Nothing else in a reason changes, including any reason the LLM
+    wrote.
+- **Why:** the parser split some eligibility texts at an inline
+  "Eligibility:" label, so the scheme's first clause starts with ": ". The
+  card then showed it, and the template quoted it as “: Farmers in the
+  state of…”. In the cache this affected 6 results: aasra, rythu-bima
+  twice, sl, sm and uas.
+- **Evidence:**
+  - **`/match`** (`scripts/check_match_unchanged.py`, `FACT_PAIRING` off,
+    against #26's baselines). The allowed paths are `results[0..9].reason`
+    and `results[0..9].matched_clause`, all spelled out:
+
+    | `UNIT_GUARD` | `DOB_AGE` | Compared | Identical | Allowed (clause text) | Unexpected | Invariant breaks |
+    |---|---|---|---|---|---|---|
+    | off | off | 110 | 106 | 4 | 0 | 0 of 1,100 |
+    | off | on | 110 | 106 | 4 | 0 | 0 of 1,100 |
+    | on | off | 110 | 106 | 4 | 0 | 0 of 1,100 |
+    | on | on | 110 | 106 | 4 | 0 | 0 of 1,100 |
+
+    The 4 are the same in every run, each at its `reason` and
+    `matched_clause`: rythu-bima for `cache:53f462a6af3e` (en) and
+    `cache:5f088c3fa27e` (te), at `results[1]`; sl for gold_062, at
+    `results[6]`; aasra for gold_096, at `results[2]`.
+
+    - **4 of the 6 are in the comparison.** sm and uas belong to queries the
+      script refuses, because they would need an LLM call.
+    - **Only leading characters go.** One more run, with `UNIT_GUARD` and
+      `DOB_AGE` on and `FACT_PAIRING` off, was saved to a scratch file and
+      compared with the baseline per query and scheme: no status changed,
+      nothing moved, and in each of the 4 both `matched_clause` and `reason`
+      differ only by one run of leading spaces and punctuation removed (at
+      the start, or right after the template's “).
+  - **Tests** (`tests/backend/test_clause_cleanup.py`, 58):
+    - each character removed and each kept: brackets, "1." numbering,
+      punctuation inside the clause, a clause that is only punctuation,
+      empty and None;
+    - the cleaned clause is always the end of the original;
+    - the template's clause in en, hi and te, and a model's reason, a
+      template without a clause and an empty one left alone;
+    - **through `/match`,** with the scheme's first chunk starting ": "
+      and `explain()` giving the template, no entry, or a model answer
+      citing that chunk, in en, hi and te: the clause is clean, and is
+      still part of the chunk's text and the scheme's eligibility text;
+    - against a run with both functions replaced by the identity: the same
+      statuses, checks and every other field.
+  - **Full suite:** 864 passed, 6 xfailed.
+- **Statuses:** **display only; cannot change a status.** Both functions
+  run on the finished strings, after `finalize()` and `status_check()`,
+  and nothing reads `reason` or `matched_clause`.
+
 ## Known gaps
 
 - **#5 is untested on dev.** Its only positive evidence is one hand-made

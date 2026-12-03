@@ -17,7 +17,8 @@ with the asked fields taken out of each scheme's blocking_fields (see
 unasked_matches); the 0.5 minimum score still applies.
 
 GET /health returns {"status": "ok"}, the feature flags as {"flags":
-{"UNIT_GUARD": true, "DOB_AGE": false}} (FEATURE_FLAGS), and each LLM
+{"UNIT_GUARD": true, "DOB_AGE": false, "FACT_PAIRING": false}}
+(FEATURE_FLAGS), and each LLM
 provider's key state (keys available, cooling down, retired; last failure)
 without calling any model.
 
@@ -79,6 +80,18 @@ Everything this module adds sits outside the frozen components
 - profile_confidence carries, per field, the words it came from (evidence,
   when they occur in what the person wrote) and whether the person corrected
   it or code worked it out (source)
+- fact pairing (app/fact_pairing.py, off unless FACT_PAIRING=1): between
+  collect() and finalize(), an eligible scheme with an unchecked condition
+  clearly about a field the person gave (land, income, disability, caste)
+  becomes needs_checking, with the same "other_condition" row explain()'s
+  pairs give. Downgrade-only, and the same in every language
+- quoted clauses (clean_clause): matched_clause, and the clause a template
+  reason quotes, lose leading punctuation the parser left (": Farmers in the
+  state…"). Display only
+- single flight (match_schemes): identical requests running at the same
+  time share one pipeline run; a repeat waits for the first (at most
+  SINGLE_FLIGHT_WAIT_S) and then answers from the caches it wrote, so a
+  "Try again" after a timeout makes no new LLM call
 
 CORS: the browser calls POST /match directly, so the frontend's origin must be
 listed in ALLOWED_ORIGINS (see .env.example).
@@ -88,6 +101,7 @@ over to an empty profile and the code-written templates, so /match still
 returns the matched schemes with reasons.
 """
 import copy
+import hashlib
 import inspect
 import json
 import logging
@@ -109,6 +123,7 @@ from uvicorn.logging import DefaultFormatter
 from app import answers as answers_module
 from app import corrections as corrections_module
 from app import dob
+from app import fact_pairing
 from app import generate
 from app import matcher as matcher_module
 from app import unit_guard
@@ -362,8 +377,10 @@ def status_check(entry, profile, confidence, scheme_text):
       person, and the scheme has conditions of its own (bocw_gate); rule_text
       is the first of them listed in caveats, else the first
     - other_condition: something the person said bears on a condition that
-      isn't checked: the matcher's residual_touch (its closest pair), or
-      explain()'s relevant_unverified (its first pair)
+      isn't checked: the matcher's residual_touch (its closest pair),
+      explain()'s relevant_unverified (its first pair), or fact_pairing's
+      pair (FACT_PAIRING=1), which has relevant_unverified's shape, so a
+      scheme reads the same whether explain() or fact_pairing paired it
     - stricter_limit: an unchecked condition states a stricter bound than a
       passed check and the person's answers don't settle it (finalize's
       downgrade; caveats_for recomputes its trigger from the same inputs)
@@ -392,6 +409,8 @@ def status_check(entry, profile, confidence, scheme_text):
         if explanation.get("status") == "needs_checking" and explanation.get("relevant_unverified"):
             pair = explanation["relevant_unverified"][0]
             field, said, rule = "other_condition", pair["fact"], pair["condition"]
+        elif pair := entry.get("fact_pair"):         # fact_pairing: only ever on a result still eligible
+            field, said, rule = "other_condition", pair["fact"], pair["condition"]
         elif trigger := caveats_for(m, profile, confidence)[1]:
             value = profile.get(trigger["key"])
             field, rule = "stricter_limit", trigger["residual"]
@@ -412,6 +431,46 @@ def status_unexplained(status, checks):
     if status == "needs_checking" and not any(c["decisive"] and c["outcome"] != "pass" for c in checks):
         return "needs_checking with no decisive row that didn't pass"
     return None
+
+
+# ---------------------------------------------------------------------------
+# Quoted clauses: no leading punctuation (display only, #28)
+# ---------------------------------------------------------------------------
+
+# What a quoted clause may not start with: the colon the PDF parser left when
+# it split at an inline "Eligibility:" label (": Farmers in the state of
+# Telangana…"), a stray quote mark or dash, and spaces: the set
+# postprocess.quotable strips from a caveat it quotes (_LEADING_JUNK). Unlike
+# quotable, numbering stays, and so do brackets: "(a) AICTE-approved
+# institutes…" is how a clause is numbered.
+_CLAUSE_LEAD = "\\s:;,.\\-–—'\"“”‘’"
+_LEADING_PUNCTUATION = re.compile(f"^[{_CLAUSE_LEAD}]+")
+# The clause a template reason quotes (generate.FALLBACK's "clause"), in each
+# template language: the text before the clause, then the characters to drop,
+# then a character that stays, so a clause that is nothing but punctuation is
+# left as it is.
+_TEMPLATE_CLAUSE = [
+    (re.compile(re.escape(prefix) + f"[{_CLAUSE_LEAD}]+(?=[^{_CLAUSE_LEAD}])"), prefix)
+    for prefix in (t["clause"].split("{clause}")[0] for t in generate.FALLBACK.values())]
+
+
+def clean_clause(text):
+    """A quoted clause without leading punctuation and spaces; the text as it
+    is when nothing would be left. What remains is still word for word the
+    scheme's text: only characters before the first word go."""
+    if not text:
+        return text
+    return _LEADING_PUNCTUATION.sub("", text) or text
+
+
+def clean_reason(reason):
+    """A reason with the clause a code template quotes cleaned as
+    clean_clause cleans matched_clause. Only the template's own quoting is
+    touched ("The scheme's first condition: “…"); every other word of the
+    reason, and any reason the LLM wrote, stays as it is."""
+    for pattern, prefix in _TEMPLATE_CLAUSE:
+        reason = pattern.sub(lambda _m, prefix=prefix: prefix, reason)
+    return reason
 
 
 # ---------------------------------------------------------------------------
@@ -569,7 +628,8 @@ def configure_server_logging():
 
 # Every feature flag: its name and the function that reads it. Each is on only
 # when its environment variable is exactly "1", and is read on every request.
-FEATURE_FLAGS = {unit_guard.FLAG: unit_guard.enabled, dob.FLAG: dob.enabled}
+FEATURE_FLAGS = {unit_guard.FLAG: unit_guard.enabled, dob.FLAG: dob.enabled,
+                 fact_pairing.FLAG: fact_pairing.enabled}
 
 
 def flag_states():
@@ -608,8 +668,65 @@ def health():
     return {"status": "ok", "flags": flag_states(), "providers": provider_status()}
 
 
+# ---------------------------------------------------------------------------
+# Single flight: identical requests running at the same time share one run (#27)
+# ---------------------------------------------------------------------------
+
+# How long a repeat waits for the identical request already running. The
+# frontend gives up after 90 s, and "Try again" then sends the same request
+# while the server is still working on the first: the repeat waits, and
+# answers from the caches the first wrote, with no LLM call of its own.
+# Longer than the frontend's timeout, so that case never runs twice; bounded,
+# so a stuck run can't hold a repeat for ever (it then runs on its own).
+SINGLE_FLIGHT_WAIT_S = 120
+_IN_FLIGHT = {}                                      # request_key -> threading.Event, set when that run ends
+_IN_FLIGHT_LOCK = threading.Lock()
+
+
+def request_key(request):
+    """A hash of everything the response depends on: the description as the
+    pipeline reads it (stripped), the language it runs in, the answers (with
+    a clarification), the corrections and which feature flags are on."""
+    body = {"query": request.query.strip(), "language": request.language if request.language in LANGUAGES else "en",
+            "answers": request.answer_list(), "corrections": request.corrections, "flags": flag_states()}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False, default=str).encode()).hexdigest()
+
+
+def _wait_for_first(done):
+    """True when the identical request already running has ended; False when
+    SINGLE_FLIGHT_WAIT_S passed first."""
+    return done.wait(SINGLE_FLIGHT_WAIT_S)
+
+
 @app.post("/match", response_model=MatchResponse)
 def match_schemes(request: MatchRequest):
+    """POST /match. The first of several identical requests runs the
+    pipeline (run_match); each repeat that arrives while it runs waits for it
+    to end, however it ends, and then runs run_match itself, which now finds
+    understand()'s, explain()'s and the question's answers in their caches.
+    Requests that differ in anything request_key covers never wait for each
+    other. Nothing here can change a response: the repeat computes its own,
+    from the same inputs."""
+    key = request_key(request)
+    with _IN_FLIGHT_LOCK:
+        running = _IN_FLIGHT.get(key)
+        if running is None:
+            done = _IN_FLIGHT[key] = threading.Event()
+    if running is not None:
+        if not _wait_for_first(running):
+            log.warning("an identical /match request is still running after %s s; answering this one on its own",
+                        SINGLE_FLIGHT_WAIT_S)
+        return run_match(request)
+    try:
+        return run_match(request)
+    finally:
+        with _IN_FLIGHT_LOCK:
+            del _IN_FLIGHT[key]
+        done.set()
+
+
+def run_match(request):
+    """The pipeline for one /match request."""
     language = request.language if request.language in LANGUAGES else "en"
     # Follow-up answers (app/answers.py): a numeric field's reply that parses
     # becomes a correction with the reply as its evidence; with DOB_AGE on, so
@@ -691,6 +808,9 @@ def match_schemes(request: MatchRequest):
 
     evidence = {h["slug"]: h["evidence"]["text"] for h in hits}
     items = collect(matched, explained, language, lambda slug: scheme_record(slug).get("eligibility_text"))
+    if fact_pairing.enabled():
+        # Downgrade-only, on copies; off unless FACT_PAIRING=1 (app/fact_pairing.py).
+        items = fact_pairing.apply(items, profile, u["confidence"], language)
     results = []
     for entry in finalize(items, profile, facts, confidence=u["confidence"], language=language):
         m, record = entry["match"], scheme_record(entry["match"]["slug"])
@@ -701,8 +821,9 @@ def match_schemes(request: MatchRequest):
             checks.append(row)                       # last, after every typed condition
         results.append(Result(
             slug=m["slug"], scheme_name=m["scheme_name"] or record.get("scheme_name"), level=m["level"],
-            status=entry["status"], reason=entry["reason"],
-            matched_clause=(entry["citations"][0]["quote"] if entry["citations"] else evidence.get(m["slug"])),
+            status=entry["status"], reason=clean_reason(entry["reason"]),
+            matched_clause=clean_clause(entry["citations"][0]["quote"] if entry["citations"]
+                                        else evidence.get(m["slug"])),
             unverified_conditions=unverified,
             unverified_verbatim=[is_grounded(x, scheme_text) for x in unverified],
             caveats=entry["caveats"],
