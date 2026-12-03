@@ -2,14 +2,15 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  CheckList,
-  NOT_DECISIVE_NOTE,
-  NOT_VERBATIM_NOTE,
-  NO_RULE_TEXT,
-} from "@/components/check-list";
+import { CheckList } from "@/components/check-list";
 import { checkLabel, checkValueText } from "@/lib/checks";
+import { translate } from "@/lib/i18n";
 import type { Check } from "@/lib/scheme-matches";
+
+// Rendered outside an I18nProvider, the list is in English.
+const NOT_VERBATIM_NOTE = translate("en", "note.notVerbatim");
+const NO_RULE_TEXT = translate("en", "check.noRuleText");
+const NOT_DECISIVE_NOTE = translate("en", "check.notDecisive");
 
 afterEach(cleanup);
 
@@ -203,24 +204,24 @@ describe("check labels and values", () => {
       "other_condition",
       "stricter_limit",
     ]) {
-      expect(checkLabel(field)).not.toContain("_");
+      expect(checkLabel(field, "en")).not.toContain("_");
     }
   });
 
   it("writes each kind of value the way a person would", () => {
-    expect(checkValueText("income", 80000)).toBe("₹80,000 a year");
-    expect(checkValueText("land", 1)).toBe("1 acre");
-    expect(checkValueText("land", 2.5)).toBe("2.5 acres");
-    expect(checkValueText("age", 52)).toBe("52 years");
-    expect(checkValueText("education_class", 10)).toBe("Class 10");
-    expect(checkValueText("education_stage", "undergraduate")).toBe("Undergraduate degree");
-    expect(checkValueText("bpl_household", true)).toBe("Yes");
-    expect(checkValueText("state", "Telangana")).toBe("Telangana");
-    expect(checkValueText("category", { caste_category: "SC", disability_percent: 45 })).toBe(
+    expect(checkValueText("income", 80000, "en")).toBe("₹80,000 a year");
+    expect(checkValueText("land", 1, "en")).toBe("1 acre");
+    expect(checkValueText("land", 2.5, "en")).toBe("2.5 acres");
+    expect(checkValueText("age", 52, "en")).toBe("52 years");
+    expect(checkValueText("education_class", 10, "en")).toBe("Class 10");
+    expect(checkValueText("education_stage", "undergraduate", "en")).toBe("Undergraduate degree");
+    expect(checkValueText("bpl_household", true, "en")).toBe("Yes");
+    expect(checkValueText("state", "Telangana", "en")).toBe("Telangana");
+    expect(checkValueText("category", { caste_category: "SC", disability_percent: 45 }, "en")).toBe(
       "Scheduled Caste (SC); Disability: 45%",
     );
-    expect(checkValueText("category", { is_minority: false })).toBe("Religious minority: No");
-    expect(checkValueText("category", {})).toBeNull();
-    expect(checkValueText("age", null)).toBeNull();
+    expect(checkValueText("category", { is_minority: false }, "en")).toBe("Religious minority: No");
+    expect(checkValueText("category", {}, "en")).toBeNull();
+    expect(checkValueText("age", null, "en")).toBeNull();
   });
 });

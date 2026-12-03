@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ClarifyPanel } from "@/components/clarify-panel";
 import { nextFollowUp, type Answer } from "@/lib/follow-up";
-import type { Language, MatchResponse } from "@/lib/scheme-matches";
+import { I18nProvider, LOCALES, translate } from "@/lib/i18n";
+import incomeTable from "@/lib/income-basis.json";
+import { LANGUAGE_CODES, type Language, type MatchResponse } from "@/lib/scheme-matches";
 
 afterEach(cleanup);
 
@@ -188,17 +190,60 @@ describe("ClarifyPanel income choices", () => {
     expect((send as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("shows the choices in the search's language", () => {
+  it("labels the choices in the UI language, and puts in the search language's words", () => {
     const onSend = vi.fn<(answers: Answer[]) => void>();
-    render(<Harness responses={[INCOME_QUESTION]} onSend={onSend} language="Hindi" />);
+    // UI and search both Hindi.
+    render(
+      <I18nProvider locale="hi">
+        <Harness responses={[INCOME_QUESTION]} onSend={onSend} language="Hindi" />
+      </I18nProvider>,
+    );
     expect(screen.getByText("यह किसकी आय है?")).toBeTruthy();
     fireEvent.change(box(), { target: { value: "1.5 लाख" } });
     fireEvent.click(choice("पूरे परिवार की सालाना आय"));
     expect(box().value).toBe("परिवार की आय 1.5 लाख");
     cleanup();
-    render(<Harness responses={[INCOME_QUESTION]} onSend={onSend} language="Telugu" />);
+    // UI and search both Telugu.
+    render(
+      <I18nProvider locale="te">
+        <Harness responses={[INCOME_QUESTION]} onSend={onSend} language="Telugu" />
+      </I18nProvider>,
+    );
     fireEvent.click(choice("నా ఒక్కరి వార్షిక ఆదాయం మాత్రమే"));
     expect(box().value).toBe("నా ఆదాయం ");
+    cleanup();
+    // UI switched to English after a Hindi search: English labels, Hindi words.
+    render(<Harness responses={[INCOME_QUESTION]} onSend={onSend} language="Hindi" />);
+    expect(screen.getByText("Whose income is this?")).toBeTruthy();
+    fireEvent.click(choice("Whole family's yearly income"));
+    expect(box().value).toBe("परिवार की आय ");
+  });
+
+  // The matcher reads the basis from these exact words (income-basis.json;
+  // tests/backend/test_income_basis.py), so whatever the UI language, each
+  // button sends its search language's words, character for character.
+  it.each(
+    LOCALES.flatMap((ui) =>
+      (["English", "Hindi", "Telugu"] as const).map((search) => [ui, search] as const),
+    ),
+  )("UI %s, search %s: each button sends the exact matcher words", (ui, search) => {
+    const words = incomeTable.languages[LANGUAGE_CODES[search]];
+    const labels = incomeTable.languages[ui];
+    for (const basis of ["family", "individual"] as const) {
+      const onSend = vi.fn<(answers: Answer[]) => void>();
+      render(
+        <I18nProvider locale={ui}>
+          <Harness responses={[INCOME_QUESTION]} onSend={onSend} language={search} />
+        </I18nProvider>,
+      );
+      fireEvent.click(choice(labels[basis].label));
+      fireEvent.change(box(), { target: { value: `${box().value}150000` } });
+      fireEvent.click(screen.getByRole("button", { name: translate(ui, "clarify.sendAria") }));
+      expect(onSend).toHaveBeenLastCalledWith([
+        { field: "annual_income_inr", text: `${words[basis].words} 150000` },
+      ]);
+      cleanup();
+    }
   });
 
   it("its choices are 44 px tap targets too", () => {

@@ -20,17 +20,16 @@ import {
   fieldOptions,
   isEditable,
   parseDraft,
+  valueLang,
   type CorrectionValue,
   type Corrections,
   type EditableField,
 } from "@/lib/profile-fields";
+import { useI18n } from "@/lib/i18n";
 import type { ProfileConfidence } from "@/lib/scheme-matches";
 
 /** At least 44 px high and wide: every control here is a tap target. */
 const TAP = "min-h-11 min-w-11";
-/** Shown for a field the API worked out from the person's words: an age from
- * their date of birth, quoted after it. */
-export const DERIVED_NOTE = "Worked out from your date of birth";
 
 type Props = {
   /** What the server understood, as the last response returned it. */
@@ -48,8 +47,12 @@ type Props = {
  * Edits collect here, locally; nothing is sent until "Update
  * results", which sends them all at once. Remount it (a new key) when a new
  * response arrives, so its pending edits clear.
+ *
+ * Labels are in the UI language; the person's own words are quoted in the
+ * language they searched in.
  */
 export function UnderstoodPanel({ profile, updating, onUpdate }: Props) {
+  const { locale, t } = useI18n();
   const [pending, setPending] = useState<Corrections>({});
   const [editing, setEditing] = useState<EditableField | null>(null);
   const [draft, setDraft] = useState("");
@@ -80,7 +83,7 @@ export function UnderstoodPanel({ profile, updating, onUpdate }: Props) {
   function finishEditing(event: FormEvent) {
     event.preventDefault();
     if (!editing) return;
-    const parsed = parseDraft(editing, draft);
+    const parsed = parseDraft(editing, draft, locale);
     if ("error" in parsed) {
       setError(parsed.error);
       return;
@@ -106,16 +109,12 @@ export function UnderstoodPanel({ profile, updating, onUpdate }: Props) {
       className="mt-8 rounded-lg border border-border bg-surface px-5 py-5 sm:px-6"
     >
       <h2 id={headingId} className="text-lg font-semibold text-foreground">
-        What we understood about you
+        {t("panel.heading")}
       </h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Check these details. Fix anything that's wrong, then update your results.
-      </p>
+      <p className="mt-1 text-sm text-muted-foreground">{t("panel.intro")}</p>
 
       {rows.length === 0 && (
-        <p className="mt-4 text-base text-muted-foreground">
-          We couldn't pick out any details from your description yet. Add one below.
-        </p>
+        <p className="mt-4 text-base text-muted-foreground">{t("panel.empty")}</p>
       )}
 
       <ul className="mt-4 divide-y divide-border">
@@ -159,19 +158,19 @@ export function UnderstoodPanel({ profile, updating, onUpdate }: Props) {
       {addable.length > 0 && !(editing && !rows.includes(editing)) && (
         <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-4">
           <label htmlFor={`${headingId}-add`} className="text-sm font-medium text-foreground">
-            Add a detail
+            {t("panel.addLabel")}
           </label>
           <select
             id={`${headingId}-add`}
-            aria-label="Choose a detail to add"
+            aria-label={t("panel.addChooseAria")}
             value={toAdd}
             onChange={(event) => setToAdd(event.target.value as EditableField | "")}
             className={`${TAP} rounded-md border border-input bg-background px-3 text-base`}
           >
-            <option value="">Choose…</option>
+            <option value="">{t("panel.addChoose")}</option>
             {addable.map((field) => (
               <option key={field} value={field}>
-                {fieldLabel(field)}
+                {fieldLabel(field, locale)}
               </option>
             ))}
           </select>
@@ -179,11 +178,11 @@ export function UnderstoodPanel({ profile, updating, onUpdate }: Props) {
             type="button"
             variant="outline"
             className={TAP}
-            aria-label="Add this detail"
+            aria-label={t("panel.addAria")}
             disabled={!toAdd}
             onClick={() => toAdd && startEditing(toAdd)}
           >
-            <Plus aria-hidden="true" /> Add
+            <Plus aria-hidden="true" /> {t("panel.add")}
           </Button>
         </div>
       )}
@@ -193,18 +192,20 @@ export function UnderstoodPanel({ profile, updating, onUpdate }: Props) {
           type="button"
           variant="hero"
           className={`${TAP} px-6`}
-          aria-label="Update results with your changes"
+          aria-label={t("panel.updateAria")}
           disabled={updating || changeCount === 0 || editing !== null}
           onClick={() => onUpdate(pending)}
         >
-          {updating ? "Updating…" : "Update results"}
+          {updating ? t("panel.updatingButton") : t("action.updateResults")}
         </Button>
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {updating
-            ? "Updating your results…"
+            ? t("panel.updating")
             : changeCount === 0
-              ? "No changes yet."
-              : `${changeCount} ${changeCount === 1 ? "change" : "changes"} ready to send.`}
+              ? t("panel.noChanges")
+              : t(changeCount === 1 ? "panel.changes.one" : "panel.changes.many", {
+                  n: changeCount,
+                })}
         </p>
       </div>
     </section>
@@ -230,18 +231,25 @@ type FieldRowProps = {
 
 function FieldRow(props: FieldRowProps) {
   const { field, item, pending, pendingValue, editing, stageLocked } = props;
-  const label = fieldLabel(field);
+  const { locale, t } = useI18n();
+  const label = fieldLabel(field, locale);
   const editable = isEditable(field);
   const value = pending ? pendingValue : (item?.value ?? null);
   const removed = value === null;
   const hintId = useId();
+  // The API's own English words (a state, an occupation) are marked as
+  // English; a value the person typed or chose here is not.
+  const shownLang =
+    !pending && item?.source !== "corrected" ? (valueLang(field, value) ?? undefined) : undefined;
 
   return (
     <li className="py-3">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="text-sm text-muted-foreground">{label}</p>
-          <p className="text-base font-semibold text-foreground">{displayValue(field, value)}</p>
+          <p className="text-base font-semibold text-foreground" lang={shownLang}>
+            {displayValue(field, value, locale)}
+          </p>
           <FieldMark item={item} pending={pending} removed={removed} />
         </div>
         {editable && !editing && (
@@ -251,32 +259,32 @@ function FieldRow(props: FieldRowProps) {
                 type="button"
                 variant="ghost"
                 className={TAP}
-                aria-label={`Undo change to ${label}`}
+                aria-label={t("row.undoAria", { label })}
                 onClick={props.onUndo}
               >
-                <RotateCcw aria-hidden="true" /> Undo
+                <RotateCcw aria-hidden="true" /> {t("row.undo")}
               </Button>
             ) : null}
             <Button
               type="button"
               variant="outline"
               className={TAP}
-              aria-label={`Edit ${label}`}
+              aria-label={t("row.editAria", { label })}
               onClick={props.onEdit}
             >
-              <Pencil aria-hidden="true" /> Edit
+              <Pencil aria-hidden="true" /> {t("row.edit")}
             </Button>
             {!removed && (
               <Button
                 type="button"
                 variant="ghost"
                 className={TAP}
-                aria-label={`Remove ${label}`}
+                aria-label={t("row.removeAria", { label })}
                 aria-describedby={stageLocked ? hintId : undefined}
                 disabled={stageLocked}
                 onClick={props.onRemove}
               >
-                <Trash2 aria-hidden="true" /> Remove
+                <Trash2 aria-hidden="true" /> {t("row.remove")}
               </Button>
             )}
           </div>
@@ -284,7 +292,7 @@ function FieldRow(props: FieldRowProps) {
       </div>
       {editable && stageLocked && !removed && !editing && (
         <p id={hintId} className="mt-1 text-xs text-muted-foreground">
-          This can't be removed while a school class is given; edit it instead.
+          {t("row.stageLocked")}
         </p>
       )}
       {isEditable(field) && editing && (
@@ -312,37 +320,41 @@ function FieldMark({
   pending: boolean;
   removed: boolean;
 }) {
+  const { searchLocale, t } = useI18n();
   const mark = "mt-1 flex items-center gap-1.5 text-sm";
   if (pending) {
     return (
       <p className={`${mark} text-foreground`}>
         <Pencil className="size-4 shrink-0" aria-hidden="true" />
-        {removed
-          ? "Will be removed when you update your results"
-          : "Changed. Update your results to use it"}
+        {removed ? t("mark.willRemove") : t("mark.changed")}
       </p>
     );
   }
   if (item?.source === "corrected") {
     return removed ? (
       <p className={`${mark} text-foreground`}>
-        <CircleSlash className="size-4 shrink-0" aria-hidden="true" /> You removed this
+        <CircleSlash className="size-4 shrink-0" aria-hidden="true" /> {t("mark.removed")}
       </p>
     ) : (
       <p className={`${mark} text-foreground`}>
-        <UserCheck className="size-4 shrink-0" aria-hidden="true" /> You told us
+        <UserCheck className="size-4 shrink-0" aria-hidden="true" /> {t("mark.toldUs")}
       </p>
     );
   }
+  // An age worked out from a date of birth quotes the date, and an extracted
+  // field the words it came from: the person's own words, in their language.
   if (item?.source === "derived") {
     return (
       <p className={`${mark} text-muted-foreground`}>
         <CalendarDays className="size-4 shrink-0" aria-hidden="true" />
         <span>
-          {DERIVED_NOTE}
+          {t("mark.derived")}
           {item.evidence && (
             <>
-              : <q className="italic">{item.evidence}</q>
+              :{" "}
+              <q className="italic" lang={searchLocale}>
+                {item.evidence}
+              </q>
             </>
           )}
         </span>
@@ -354,7 +366,10 @@ function FieldMark({
       <p className={`${mark} text-muted-foreground`}>
         <Quote className="size-4 shrink-0" aria-hidden="true" />
         <span>
-          From your words: <q className="italic">{item.evidence}</q>
+          {t("mark.fromWords")}:{" "}
+          <q className="italic" lang={searchLocale}>
+            {item.evidence}
+          </q>
         </span>
       </p>
     );
@@ -372,8 +387,9 @@ type FieldEditorProps = {
 };
 
 function FieldEditor({ field, draft, error, onDraft, onDone, onCancel }: FieldEditorProps) {
+  const { locale, t } = useI18n();
   const spec = EDITABLE_FIELDS[field];
-  const label = fieldLabel(field);
+  const label = fieldLabel(field, locale);
   const errorId = useId();
   const control = `${TAP} w-full rounded-md border border-input bg-background px-3 text-base sm:w-72`;
   const describedBy = error ? errorId : undefined;
@@ -391,8 +407,10 @@ function FieldEditor({ field, draft, error, onDraft, onDone, onCancel }: FieldEd
             onChange={(event) => onDraft(event.target.value)}
             className={control}
           >
-            {fieldOptions(field).map(([value, optionLabel]) => (
-              <option key={value} value={value}>
+            {fieldOptions(field, locale).map(([value, optionLabel]) => (
+              // A value with no label of its own (a state's name) is shown
+              // as the API names it, in English.
+              <option key={value} value={value} lang={optionLabel === value ? "en" : undefined}>
                 {optionLabel}
               </option>
             ))}
@@ -419,18 +437,18 @@ function FieldEditor({ field, draft, error, onDraft, onDone, onCancel }: FieldEd
           type="submit"
           variant="outline"
           className={TAP}
-          aria-label={`Done editing ${label}`}
+          aria-label={t("editor.doneAria", { label })}
         >
-          Done
+          {t("editor.done")}
         </Button>
         <Button
           type="button"
           variant="ghost"
           className={TAP}
-          aria-label={`Cancel editing ${label}`}
+          aria-label={t("editor.cancelAria", { label })}
           onClick={onCancel}
         >
-          Cancel
+          {t("editor.cancel")}
         </Button>
       </div>
       {error && (

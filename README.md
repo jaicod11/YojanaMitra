@@ -195,9 +195,10 @@ a field already asked.**
   next field that still blocks is asked. The same 0.5 minimum applies, so
   if nothing else reaches it, there is no question.
 - **Whose income:** the income question shows two choices above the answer
-  box, in the search's language: "Whole family's yearly income" and "Only my
-  own yearly income". A choice puts its words in front of the amount, where
-  the person sees them before sending: "family income 1.5 lakh", "मेरी आय
+  box, labelled in the page's language: "Whole family's yearly income" and
+  "Only my own yearly income". A choice puts its words, in the search's
+  language, in front of the amount, where the person sees them before
+  sending: "family income 1.5 lakh", "मेरी आय
   80,000", "కుటుంబ ఆదాయం 1.5 లక్ష". The matcher reads the basis from those
   words:
   - a family income over a family cap rules the scheme out, and under it
@@ -342,10 +343,67 @@ question. The page sends that field back with the reply. The documents list is s
 page's documents text in code. A number that belongs to a document's name,
 such as "class 12", "Form 14" or "Annexure 1", stays with it. When the person
 names a scheme the corpus doesn't contain, it adds a notice saying so instead
-of quietly substituting another. The React frontend shows each result as a
+of quietly substituting another, in the search's language (English for
+Tamil and Bengali, as for the code-written reasons). The React frontend shows each result as a
 card with "Conditions to check", "See the exact eligibility rule", "Documents
 you may need" and "View & apply on myScheme (official site)". Nothing is
 stored in the browser.
+
+## Languages
+
+The page offers English, हिंदी and తెలుగు. Picking one switches the whole
+page at once: labels, buttons, headings, status words, error screens, the
+"What we understood about you" panel, the "How we checked this" rows, the
+follow-up question's controls, the page title and `<html lang>`.
+- **One table per language,** in `frontend/src/lib/i18n.ts`. A key missing
+  from Hindi or Telugu, or a field with no label, is a TypeScript error, so
+  nothing can show up blank or quietly fall back to English.
+- **Field labels** are keyed by the field list in `profile-fields.ts`, the
+  one the editor uses. The income choices' labels come from
+  `income-basis.json`, the file that holds the words they send.
+
+**Results stay in the language they were searched in.** The reasons, the
+follow-up question and the person's quoted words all come from that search.
+When the page's language differs from the results', one line says "Search
+again to get results in …". Its button sends the same description, answers
+and corrections again in the new language, and the old results stay until
+the new ones arrive. Follow-up replies keep the original search's language,
+because the matcher reads the words they carry in that language (for
+example the income words).
+
+**What is never translated, and why:**
+- **Scheme names.** The corpus is English, and the name is what a person
+  looks up on myScheme or asks for at an office.
+- **The scheme's own text:** the cited clause, each check's rule, the
+  conditions to check and the documents. They are quotes, and a translation
+  would no longer be the scheme's words, which is what "word for word"
+  promises.
+- **The person's own words,** quoted as they typed them.
+- **What comes from elsewhere:** an error detail the server sends (after a
+  translated lead-in), state names in the editor, and the page's meta
+  description.
+
+Each of these carries its own `lang`: `en` for scheme names and the scheme's
+text, the search's language for the person's words and for the API's
+reasons, so screen readers read each in the right voice.
+
+**The translations are unreviewed.** The Hindi and Telugu strings are
+written the way someone at a village office or Meeseva centre would say
+them, with "scheme" as योजना and పథకం. Every one, with the API's notice, is
+listed in [docs/TRANSLATIONS_REVIEW.md](docs/TRANSLATIONS_REVIEW.md) with
+its English, and none has yet been checked by a native speaker. The strings
+with the least certain wording are listed separately there. A test fails if
+that file and the code drift apart.
+
+**Fonts.** Plus Jakarta Sans has no Devanagari or Telugu letters, so Noto
+Sans Devanagari and Noto Sans Telugu follow it in the font stack, from
+Google Fonts with `display=swap`. Google splits each font by script, so an
+English page downloads neither. A Hindi page adds about 117 KiB, and a
+Telugu page about 121 KiB: one variable font file covers all four weights.
+
+**Numbers** are grouped the Indian way (₹1,50,000), with Latin digits in all
+three languages. Dates use the language's month names, also with Latin
+digits. This is display only: the numbers the API sends are not changed.
 
 ## Results
 
@@ -804,7 +862,8 @@ cd frontend && npm run typecheck     # tsc --noEmit
     passes, one's own income behaves as the matcher defines, and a bare
     amount stays unknown;
   - in the frontend: "Question N of 3", Skip, and the income choices
-    putting their words into the box.
+    putting their words into the box. For every page language and every
+    search language, the box gets the search language's exact words.
 - **"How we checked this":**
   - through the API, with understand, retrieval and explain stubbed and
     the real matcher on a fixture scheme: one check per typed condition,
@@ -831,6 +890,24 @@ cd frontend && npm run typecheck     # tsc --noEmit
     dropped), and each row's icon and word, label, "You said", quote and
     flags. Also the why-row's labels, a row about the scheme having no
     "You said" line, and the offline mock keeping the invariant.
+- **Languages:**
+  - every key in all three languages, with the same placeholders; Hindi in
+    Devanagari, Telugu in Telugu script, and no native digits;
+  - a missing key, a missing placeholder or an incomplete language is a
+    type error (`@ts-expect-error` lines that tsc checks);
+  - every screen in Hindi and in Telugu, rendered in jsdom: input, loading,
+    each error kind, results with every section open, the panel while
+    editing, and the 404 and error pages. The test fails on any piece of an
+    English message, and on any Latin word that isn't in that language's
+    messages or the fixture's data, outside elements marked `lang="en"`;
+  - `<html lang>` and the title follow the selector; the "Search again"
+    line shows only when the page's and the results' languages differ, and
+    its button sends the same search in the new language;
+  - Indian number and money formatting, and dates, in all three languages;
+  - `docs/TRANSLATIONS_REVIEW.md` lists exactly the strings in the code;
+  - in the backend: the notice in each language, the English text
+    unchanged, Tamil and Bengali falling back to English, and nothing else
+    in the response changing with the language.
 - **The unit guard:**
   - each rule, in English, Hindi and Telugu;
   - that it works on a copy;
@@ -968,7 +1045,7 @@ tests/              pytest suite (tests/backend/), its guards (conftest.py) and
 data/gold/          the gold evaluation set and its README
 data/eval/          evaluation outputs: dev runs, the test run, classifier results
 docs/               CLASSIFIER.md, CHANGES_SINCE_FREEZE.md, HANDOFF.md,
-                    TEST_RESULTS.md
+                    TEST_RESULTS.md, TRANSLATIONS_REVIEW.md
 ```
 
 ## Data source

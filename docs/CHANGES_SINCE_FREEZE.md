@@ -1928,6 +1928,66 @@ against which code, and where the scored run's understand outputs came from.
 - **Not done:** `/health` is still public (PROJECT_STATUS §3.4 and M1). The
   flags add two booleans to what it shows, and no secret.
 
+## 25. The "unknown scheme" notice in the search's language (`main.py`)
+
+- **What** (2026-12-03; uncommitted at the time of writing):
+  - **`NOTICE`** in `main.py` holds the notice "We couldn't find a scheme
+    called {name}. Here are schemes that may fit your situation." in en, hi
+    and te. `scheme_notice(name, language)` fills in the name.
+    - **Tamil, Bengali and anything else get English,** as they do for
+      `generate.py`'s code-written reasons (`TEMPLATE_LANGUAGES`).
+    - **The English text is unchanged,** character for character: it is the
+      old f-string's text, with `{name}` filled by `str.replace`.
+  - **`/match`** passes the request's `language` to `scheme_notice()`.
+    `unknown_scheme_name()`, which decides whether there is a notice, is
+    untouched.
+  - **The rest of this task is in the frontend,** outside this log's scope,
+    and listed for context. Every UI string moved into
+    `frontend/src/lib/i18n.ts` in en, hi and te, with `<html lang>`, a
+    "Search again" line, the Noto fonts and Indian number formatting (README
+    "Languages"). All hi and te strings, these two notices included, are in
+    `docs/TRANSLATIONS_REVIEW.md` for review.
+- **Why:** PROJECT_STATUS M2. A person who picked Hindi or Telugu still read
+  an English notice.
+- **Evidence:**
+  - **Baselines** were saved before any change, from `c4c2a346`, with no
+    uncommitted changes under `backend/` or `scripts/`: `UNIT_GUARD` off and
+    on × `DOB_AGE` off and on. Each had 107 answered, 20 refused and 0
+    invariant breaks.
+  - **The cached set has 5 queries with a notice:** 4 English
+    (`cache:5882170ee7f6`, gold_089, gold_101, gold_104) and 1 Telugu
+    (gold_102). Each one's language was read from its cache entry, and
+    neither its text nor its notice was printed.
+  - **`/match` unchanged except the Telugu notice**
+    (`scripts/check_match_unchanged.py`, with one exact allowed path,
+    `notice`):
+
+    | `UNIT_GUARD` | `DOB_AGE` | Compared | Identical | Allowed (`notice`) | Unexpected | Invariant breaks |
+    |---|---|---|---|---|---|---|
+    | off | off | 107 | 106 | 1 (gold_102) | 0 | 0 of 1,070 |
+    | off | on | 107 | 106 | 1 (gold_102) | 0 | 0 of 1,070 |
+    | on | off | 107 | 106 | 1 (gold_102) | 0 | 0 of 1,070 |
+    | on | on | 107 | 106 | 1 (gold_102) | 0 | 0 of 1,070 |
+
+    The four English notices are byte-identical.
+  - **Tests** (`tests/backend/test_main.py`, 15 new):
+    - the English template equals the old text, as a literal;
+    - the hi notice is in Devanagari and the te notice in Telugu script,
+      each with the name in it once;
+    - ta, bn, an unknown code and an empty one give the English text;
+    - each template has the `{name}` slot exactly once and no other;
+    - through `/match` (degraded, with a fake retriever): the notice in en,
+      hi, te, ta and bn, and the same slugs, statuses and checks as the
+      English run;
+    - the hi and te notices appear in `docs/TRANSLATIONS_REVIEW.md`.
+  - **Full suite:** 729 passed, 6 xfailed.
+- **Statuses:** **notice text only on the backend; cannot change a
+  status.** `scheme_notice()` only builds the `notice` string, after
+  matching, post-processing and explain have run, and nothing reads that
+  field.
+- **Not done:** a native speaker hasn't reviewed the hi and te notice yet
+  (`docs/TRANSLATIONS_REVIEW.md`).
+
 ## Known gaps
 
 - **#5 is untested on dev.** Its only positive evidence is one hand-made

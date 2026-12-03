@@ -142,6 +142,6 @@ describe("parseDraft mirrors the API's checks", () => {
     ["state", "Atlantis", { error: "Choose one of the options." }],
     ["bpl_household", "false", { value: false }],
   ] as const)("%s %j", (field, raw, expected) => {
-    expect(parseDraft(field, raw)).toEqual(expected);
+    expect(parseDraft(field, raw, "en")).toEqual(expected);
   });
 });

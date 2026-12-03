@@ -1,11 +1,15 @@
 """main: split_documents, unknown_scheme_name, and POST /match's handler run
 end to end on the fixtures, with a fake retriever and the fake provider."""
+import re
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app import main
 from app.corrections import CORRECTED_EVIDENCE
-from app.main import DEPENDENT_NOTE, MatchRequest, match_schemes, split_documents, unknown_scheme_name
+from app.main import (DEPENDENT_NOTE, NOTICE, MatchRequest, match_schemes, scheme_notice, split_documents,
+                      unknown_scheme_name)
 from app.understand import PROFILE_KEYS, UnderstandError
 
 
@@ -180,6 +184,75 @@ def test_match_without_any_provider_still_answers(fake_llm, retriever):
     assert bocw["unverified_conditions"] == ["The worker must have been registered with the Board for at least one year."]
     assert bocw["unverified_verbatim"] == [True]
     assert bocw["documents"] == ["Registration card", "Bonafide certificate of the child"]
+
+
+# ---------------------------------------------------------------------------
+# The notice in the search's language
+# ---------------------------------------------------------------------------
+
+# The notice's English text before it had other languages, character for character.
+ENGLISH_NOTICE = ("We couldn't find a scheme called Golden Harvest Yojana. "
+                  "Here are schemes that may fit your situation.")
+DEVANAGARI, TELUGU = re.compile("[ऀ-ॿ]"), re.compile("[ఀ-౿]")
+
+
+def test_english_notice_is_unchanged():
+    assert scheme_notice("Golden Harvest Yojana", "en") == ENGLISH_NOTICE
+    assert NOTICE["en"].replace("{name}", "Golden Harvest Yojana") == ENGLISH_NOTICE
+
+
+@pytest.mark.parametrize("language, script", [("hi", DEVANAGARI), ("te", TELUGU)])
+def test_notice_in_hindi_and_telugu(language, script):
+    notice = scheme_notice("Golden Harvest Yojana", language)
+    assert notice == NOTICE[language].replace("{name}", "Golden Harvest Yojana")
+    assert notice.count("Golden Harvest Yojana") == 1          # the name, as the person wrote it
+    assert script.search(notice) and "{name}" not in notice
+    assert "We couldn't find" not in notice
+
+
+@pytest.mark.parametrize("language", ["ta", "bn", "xx", ""])
+def test_notice_falls_back_to_english(language):
+    assert scheme_notice("Golden Harvest Yojana", language) == ENGLISH_NOTICE
+
+
+def test_notice_templates_take_the_name_once_and_nothing_else():
+    assert set(NOTICE) == {"en", "hi", "te"}
+    for template in NOTICE.values():
+        assert template.count("{name}") == 1
+        assert re.findall(r"[{}]", template.replace("{name}", "")) == []
+    # A name with braces in it is shown as written, not read as a template.
+    assert scheme_notice("{Odd} Yojana", "hi").startswith("{Odd} Yojana ")
+
+
+@pytest.mark.parametrize("language, expected", [
+    ("en", ENGLISH_NOTICE),
+    ("hi", NOTICE["hi"].replace("{name}", "Golden Harvest Yojana")),
+    ("te", NOTICE["te"].replace("{name}", "Golden Harvest Yojana")),
+    ("ta", ENGLISH_NOTICE),
+    ("bn", ENGLISH_NOTICE),
+])
+def test_match_gives_the_notice_in_the_search_language_and_changes_nothing_else(
+        fake_llm, retriever, language, expected):
+    """The degraded run from test_match_without_any_provider_still_answers, in
+    each language: only the notice and the code-written reasons are in the
+    search's language; slugs, statuses and checks are the English run's."""
+    retriever("fx-farmer-support", "fx-bocw-education")
+    no_provider = UnderstandError("no provider answered: gemini: exhausted")
+
+    def run(lang):
+        fake_llm.answer(no_provider, no_provider, no_provider)
+        return match_schemes(MatchRequest(query="I want the Golden Harvest Yojana.", language=lang)).model_dump()
+
+    english, response = run("en"), run(language)
+    assert response["notice"] == expected
+    assert [(r["slug"], r["status"], r["checks"]) for r in response["results"]] == \
+           [(r["slug"], r["status"], r["checks"]) for r in english["results"]]
+
+
+@pytest.mark.parametrize("language", ["hi", "te"])
+def test_notice_translations_are_listed_for_review(language):
+    review = (Path(__file__).resolve().parents[2] / "docs" / "TRANSLATIONS_REVIEW.md").read_text(encoding="utf-8")
+    assert NOTICE[language] in review
 
 
 def test_match_asks_the_matchers_question_then_the_next_field_after_an_answer(fake_llm, retriever):

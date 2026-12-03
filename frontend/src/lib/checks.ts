@@ -1,40 +1,37 @@
-import { displayValue } from "@/lib/profile-fields";
-import type { CheckOutcome, CheckValue } from "@/lib/scheme-matches";
+import { formatNumber, translate, type Locale } from "@/lib/i18n";
+import { displayValue, fieldLabel, isProfileField } from "@/lib/profile-fields";
+import type { CheckValue } from "@/lib/scheme-matches";
 
-/** The word each outcome shows next to its icon; never colour alone. */
-export const OUTCOME_WORDS: Record<CheckOutcome, string> = {
-  pass: "Passed",
-  fail: "Doesn't match",
-  unknown: "Couldn't check",
-};
-
-/** Plain-language labels for the matcher's condition names. */
-const CHECK_LABELS: Record<string, string> = {
-  age: "Age",
-  income: "Income per year",
-  land: "Land",
-  education_class: "School class",
-  education_stage: "Level of study",
-  gender: "Gender",
-  category: "Caste, minority or disability category",
-  residence: "Village or town",
-  marital_status: "Marital status",
-  state: "State",
-  bpl_household: "Below poverty line (BPL)",
-  registered_construction_worker: "Registered with a construction workers' board",
-  occupation: "Work",
-  not_availing_other_scheme: "Not already getting a similar benefit",
-  // The row the API adds when a scheme needs checking but none of the
+/**
+ * The matcher's condition names that are not profile fields, each with its
+ * own label (i18n.ts, `check.<name>`). Every other condition is named after
+ * the profile field it checks (age, state, gender, ...) and shows that
+ * field's label, from the one list in profile-fields.ts.
+ */
+export const CHECK_ONLY_FIELDS = [
+  "income",
+  "land",
+  "category",
+  "not_availing_other_scheme",
+  // The rows the API adds when a scheme needs checking but none of the
   // conditions above says why (main.status_check). Always "Couldn't check".
-  no_checkable_rules: "This scheme's rules couldn't be checked automatically",
-  nothing_about_you: "Nothing about you could be checked automatically",
-  registration_gate: "This scheme's own conditions, beyond board registration",
-  other_condition: "Something you said may bear on a condition we couldn't check",
-  stricter_limit: "A stricter limit in the scheme's own text",
-};
+  "no_checkable_rules",
+  "nothing_about_you",
+  "registration_gate",
+  "other_condition",
+  "stricter_limit",
+] as const;
+export type CheckOnlyField = (typeof CHECK_ONLY_FIELDS)[number];
 
-export function checkLabel(field: string): string {
-  return CHECK_LABELS[field] ?? field.replaceAll("_", " ");
+function isCheckOnly(field: string): field is CheckOnlyField {
+  return (CHECK_ONLY_FIELDS as readonly string[]).includes(field);
+}
+
+/** Plain-language label for a condition the matcher checked. */
+export function checkLabel(field: string, locale: Locale): string {
+  if (isCheckOnly(field)) return translate(locale, `check.${field}`);
+  if (isProfileField(field)) return fieldLabel(field, locale);
+  return field.replaceAll("_", " ");
 }
 
 /** Rows that say why a scheme needs checking rather than check one thing
@@ -53,29 +50,40 @@ export function isStatusRow(field: string): boolean {
   return STATUS_FIELDS.has(field);
 }
 
-function plural(n: number, one: string, many: string): string {
-  return `${n.toLocaleString("en-IN")} ${n === 1 ? one : many}`;
-}
-
-/** What the person said, as a check shows it after "You said:"; null when
- * they didn't say. */
-export function checkValueText(field: string, value: CheckValue): string | null {
+/** What the person said, as a check shows it after "You said:", in the UI
+ * language; null when they didn't say. Numbers in the Indian style. */
+export function checkValueText(field: string, value: CheckValue, locale: Locale): string | null {
   if (value === null) return null;
   if (typeof value === "number") {
-    if (field === "income") return `${displayValue("annual_income_inr", value)} a year`;
-    if (field === "land") return plural(value, "acre", "acres");
-    if (field === "age") return plural(value, "year", "years");
-    if (field === "education_class") return `Class ${value}`;
+    if (field === "income")
+      return translate(locale, "value.perYear", {
+        amount: displayValue("annual_income_inr", value, locale),
+      });
+    if (field === "land")
+      return translate(locale, value === 1 ? "value.acre.one" : "value.acre.many", { n: value });
+    if (field === "age")
+      return translate(locale, value === 1 ? "value.year.one" : "value.year.many", { n: value });
+    if (field === "education_class") return translate(locale, "value.class", { n: value });
   }
   if (typeof value === "object" && !Array.isArray(value)) {
     const parts: string[] = [];
     if (value["caste_category"] !== undefined)
-      parts.push(displayValue("caste_category", value["caste_category"]));
+      parts.push(displayValue("caste_category", value["caste_category"], locale));
     if (value["is_minority"] !== undefined)
-      parts.push(`Religious minority: ${displayValue("is_minority", value["is_minority"])}`);
-    if (value["disability_percent"] !== undefined)
-      parts.push(`Disability: ${value["disability_percent"]}%`);
+      parts.push(
+        translate(locale, "value.minority", {
+          value: displayValue("is_minority", value["is_minority"], locale),
+        }),
+      );
+    if (value["disability_percent"] !== undefined) {
+      const percent = value["disability_percent"];
+      parts.push(
+        translate(locale, "value.disability", {
+          n: typeof percent === "number" ? formatNumber(percent) : String(percent),
+        }),
+      );
+    }
     return parts.length > 0 ? parts.join("; ") : null;
   }
-  return displayValue(field, value);
+  return displayValue(field, value, locale);
 }

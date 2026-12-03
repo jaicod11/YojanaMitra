@@ -76,17 +76,27 @@ export type ApiMatchResponse = {
 
 export type ApiErrorKind = "network" | "timeout" | "http" | "response" | "config";
 
-/** A failed /match call. kind says what failed, so the UI can say so. The
- * message never contains what the person typed. */
+/** A failed /match call. kind says what failed, so the UI can say so in the
+ * person's language (i18n.ts, `error.<kind>.*`); message is the English
+ * text, for logs and tests. detail is the server's own words for an HTTP
+ * error, when it sent any; the UI shows them as they are, in English. None
+ * of these contains what the person typed. */
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status: number | null;
+  readonly detail: string | null;
 
-  constructor(kind: ApiErrorKind, message: string, status: number | null = null) {
+  constructor(
+    kind: ApiErrorKind,
+    message: string,
+    status: number | null = null,
+    detail: string | null = null,
+  ) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -178,7 +188,13 @@ export async function fetchMatches(
   }
 
   if (!response.ok) {
-    throw new ApiError("http", errorDetail(text) ?? "Something went wrong. Please try again.", response.status);
+    const detail = errorDetail(text);
+    throw new ApiError(
+      "http",
+      detail ?? "Something went wrong. Please try again.",
+      response.status,
+      detail,
+    );
   }
   let payload: unknown;
   try {

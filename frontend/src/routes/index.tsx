@@ -27,11 +27,23 @@ import { Textarea } from "@/components/ui/textarea";
 import { CheckList } from "@/components/check-list";
 import { ClarifyPanel } from "@/components/clarify-panel";
 import { UnderstoodPanel } from "@/components/understood-panel";
-import { ApiError, fetchMatches } from "@/lib/api";
+import { ApiError, REQUEST_TIMEOUT_MS, fetchMatches } from "@/lib/api";
 import { nextFollowUp, type Answer, type FollowUp } from "@/lib/follow-up";
+import {
+  I18nProvider,
+  LANGUAGE_NAMES,
+  LOCALES,
+  formatDate,
+  setUiLanguage,
+  useDocumentLanguage,
+  useI18n,
+  useUiLanguage,
+  type Locale,
+} from "@/lib/i18n";
 import type { Corrections } from "@/lib/profile-fields";
 import {
-  LANGUAGES,
+  LANGUAGE_BY_CODE,
+  LANGUAGE_CODES,
   type Condition,
   type Language,
   type MatchResponse,
@@ -39,6 +51,8 @@ import {
 } from "@/lib/scheme-matches";
 
 export const Route = createFileRoute("/")({
+  // The server renders English; once the page runs, useDocumentLanguage()
+  // keeps <html lang> and the title in the UI language.
   head: () => ({
     meta: [
       { title: "YojanaMitra — Find government schemes for you" },
@@ -64,10 +78,16 @@ type MatchVariables = {
 
 function Index() {
   const [query, setQuery] = useState("");
-  const [language, setLanguage] = useState<Language>("English");
-  // The description and language the person searched with. They stay the
-  // same for every later request; follow-up replies travel separately as
-  // `answers`, and fixes to what was understood as `corrections`.
+  // The UI language, from the selector. Labels switch at once; results
+  // already on screen keep the language they were searched in.
+  const uiLocale = useUiLanguage();
+  const language = LANGUAGE_BY_CODE[uiLocale];
+  useDocumentLanguage(uiLocale);
+  // The description the person searched with, and the language of the
+  // results on screen (set when a response arrives). Both stay the same for
+  // every follow-up request; replies travel separately as `answers`, and
+  // fixes to what was understood as `corrections`. Only "Search again"
+  // changes the language.
   const [originalQuery, setOriginalQuery] = useState("");
   const [searchLanguage, setSearchLanguage] = useState<Language>("English");
   // Every follow-up reply so far, each with the field its question asked about.
@@ -84,8 +104,9 @@ function Index() {
   const mutation = useMutation({
     mutationFn: ({ query, language, answers, corrections }: MatchVariables) =>
       fetchMatches(query, language, answers, corrections),
-    onSuccess: (data) => {
+    onSuccess: (data, variables) => {
       setResponse(data);
+      setSearchLanguage(variables.language);
       setResponseVersion((version) => version + 1);
     },
   });
@@ -105,7 +126,6 @@ function Index() {
     const description = query.trim();
     if (!description) return;
     setOriginalQuery(description);
-    setSearchLanguage(language);
     setAnswers([]);
     setAnswer("");
     setStopAsking(false);
@@ -139,6 +159,14 @@ function Index() {
     mutation.mutate(followUp(answers, next));
   }
 
+  /** "Search again": the same search (description, answers and corrections
+   * so far) in the UI language. Until it answers, the results on screen and
+   * their language stay as they were. */
+  function searchAgain() {
+    const variables: MatchVariables = { ...followUp(answers, corrections), language };
+    mutation.mutate(variables);
+  }
+
   function retry() {
     if (mutation.variables) mutation.mutate(mutation.variables);
   }
@@ -155,30 +183,38 @@ function Index() {
   }
 
   return (
-    <main className="min-h-screen bg-background">
-      <Header language={language} setLanguage={setLanguage} />
-      {!response && !mutation.isPending && !error && <InputScreen query={query} setQuery={setQuery} onSubmit={search} />}
-      {!response && mutation.isPending && <LoadingScreen slow={slow} />}
-      {!response && !mutation.isPending && error && <ErrorScreen error={error} onRetry={retry} onStartOver={startOver} />}
-      {response && (
-        <ResultsScreen
-          response={response}
-          followUp={current}
-          language={searchLanguage}
-          answer={answer}
-          setAnswer={setAnswer}
-          onAnswer={submitAnswer}
-          onSkip={() => setStopAsking(true)}
-          updating={mutation.isPending}
-          slow={slow}
-          error={mutation.isPending ? null : error}
-          onRetry={retry}
-          onStartOver={startOver}
-          responseVersion={responseVersion}
-          onCorrect={updateCorrections}
-        />
-      )}
-    </main>
+    <I18nProvider locale={uiLocale} searchLocale={LANGUAGE_CODES[searchLanguage]}>
+      <main className="min-h-screen bg-background">
+        <Header locale={uiLocale} />
+        {!response && !mutation.isPending && !error && (
+          <InputScreen query={query} setQuery={setQuery} onSubmit={search} />
+        )}
+        {!response && mutation.isPending && <LoadingScreen slow={slow} />}
+        {!response && !mutation.isPending && error && (
+          <ErrorScreen error={error} onRetry={retry} onStartOver={startOver} />
+        )}
+        {response && (
+          <ResultsScreen
+            response={response}
+            followUp={current}
+            language={searchLanguage}
+            uiLanguage={language}
+            onSearchAgain={searchAgain}
+            answer={answer}
+            setAnswer={setAnswer}
+            onAnswer={submitAnswer}
+            onSkip={() => setStopAsking(true)}
+            updating={mutation.isPending}
+            slow={slow}
+            error={mutation.isPending ? null : error}
+            onRetry={retry}
+            onStartOver={startOver}
+            responseVersion={responseVersion}
+            onCorrect={updateCorrections}
+          />
+        )}
+      </main>
+    </I18nProvider>
   );
 }
 
@@ -198,7 +234,8 @@ function toApiError(error: Error): ApiError {
   return error instanceof ApiError ? error : new ApiError("response", "Something went wrong. Please try again.");
 }
 
-function Header({ language, setLanguage }: { language: Language; setLanguage: (value: Language) => void }) {
+function Header({ locale }: { locale: Locale }) {
+  const { t } = useI18n();
   return (
     <header className="border-b border-border bg-background/95">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
@@ -208,17 +245,25 @@ function Header({ language, setLanguage }: { language: Language; setLanguage: (v
           </div>
           <div>
             <p className="text-xl font-bold text-foreground">Yojana<span className="text-primary">Mitra</span></p>
-            <p className="hidden text-xs text-muted-foreground sm:block">Government schemes, made simpler</p>
+            <p className="hidden text-xs text-muted-foreground sm:block">{t("header.tagline")}</p>
           </div>
         </div>
         <div className="w-36 sm:w-44">
-          <Select value={language} onValueChange={(value) => setLanguage(value as Language)}>
-            <SelectTrigger aria-label="Choose language" className="h-11 border-border bg-surface text-base shadow-none">
+          <Select value={locale} onValueChange={(value) => setUiLanguage(value as Locale)}>
+            <SelectTrigger
+              aria-label={t("header.chooseLanguage")}
+              className="h-11 border-border bg-surface text-base shadow-none"
+            >
               <Languages className="mr-2 size-4 text-primary" />
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {LANGUAGES.map((item) => <SelectItem key={item} value={item} className="text-base">{item}</SelectItem>)}
+              {/* Each language is named in its own script, whatever the UI language. */}
+              {LOCALES.map((code) => (
+                <SelectItem key={code} value={code} className="text-base">
+                  <span lang={code}>{LANGUAGE_NAMES[code]}</span>
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -228,32 +273,52 @@ function Header({ language, setLanguage }: { language: Language; setLanguage: (v
 }
 
 function InputScreen({ query, setQuery, onSubmit }: { query: string; setQuery: (value: string) => void; onSubmit: (event: FormEvent) => void }) {
+  const { t } = useI18n();
   return (
     <section className="mx-auto flex max-w-4xl flex-col px-5 pb-20 pt-16 sm:px-8 sm:pt-24">
       <div className="max-w-3xl">
-        <p className="mb-4 flex items-center gap-2 text-sm font-semibold text-primary"><ShieldCheck className="size-4" /> Trusted guidance, in your language</p>
-        <h1 className="text-4xl font-bold leading-tight text-foreground sm:text-6xl">Find the right government support for you.</h1>
-        <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">Tell us about your work, family, income, or needs in your own words. We’ll help identify schemes that may fit.</p>
+        <p className="mb-4 flex items-center gap-2 text-sm font-semibold text-primary">
+          <ShieldCheck className="size-4" /> {t("input.trust")}
+        </p>
+        <h1 className="text-4xl font-bold leading-tight text-foreground sm:text-6xl">
+          {t("input.heading")}
+        </h1>
+        <p className="mt-6 max-w-2xl text-lg leading-8 text-muted-foreground">{t("input.intro")}</p>
       </div>
 
-      <form onSubmit={onSubmit} className="mt-12 rounded-lg border border-border bg-card p-5 shadow-2xl shadow-background/30 sm:p-8">
-        <label htmlFor="situation" className="mb-3 block text-lg font-semibold text-card-foreground">Describe your situation in a few sentences</label>
+      <form
+        onSubmit={onSubmit}
+        className="mt-12 rounded-lg border border-border bg-card p-5 shadow-2xl shadow-background/30 sm:p-8"
+      >
+        <label
+          htmlFor="situation"
+          className="mb-3 block text-lg font-semibold text-card-foreground"
+        >
+          {t("input.label")}
+        </label>
         <div className="relative">
           <Textarea
             id="situation"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="For example: I am a farmer in Andhra Pradesh with 2 acres of land. My daughter is studying in Class 11."
+            placeholder={t("input.placeholder")}
             className="min-h-44 resize-none border-border bg-surface px-5 py-4 pr-14 text-lg leading-8 shadow-none placeholder:text-muted-foreground/80 focus-visible:ring-2"
           />
-          <Button type="button" variant="ghost" size="icon" aria-label="Voice input is coming soon" title="Voice input — coming soon" className="absolute bottom-4 right-4 size-10 text-primary hover:bg-accent">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t("input.voiceAria")}
+            title={t("input.voiceTitle")}
+            className="absolute bottom-4 right-4 size-10 text-primary hover:bg-accent"
+          >
             <Mic className="size-5" />
           </Button>
         </div>
         <div className="mt-5 flex flex-col-reverse items-start justify-between gap-4 sm:flex-row sm:items-center">
-          <p className="text-sm leading-6 text-muted-foreground">Do not include Aadhaar numbers or bank details.</p>
+          <p className="text-sm leading-6 text-muted-foreground">{t("input.privacy")}</p>
           <Button type="submit" variant="hero" size="xl" disabled={!query.trim()} className="w-full sm:w-auto">
-            Find schemes <Search className="size-5" />
+            {t("input.submit")} <Search className="size-5" />
           </Button>
         </div>
       </form>
@@ -262,40 +327,73 @@ function InputScreen({ query, setQuery, onSubmit }: { query: string; setQuery: (
 }
 
 function LoadingScreen({ slow }: { slow: boolean }) {
+  const { t } = useI18n();
   return (
     <section className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-5 text-center" aria-live="polite">
       <div className="flex size-16 items-center justify-center rounded-full border border-primary/30 bg-surface">
         <LoaderCircle className="size-8 animate-spin text-primary" />
       </div>
-      <h1 className="mt-7 text-2xl font-semibold text-foreground">Understanding your situation...</h1>
-      <p className="mt-3 text-base text-muted-foreground">We’re checking your details against relevant schemes.</p>
-      {slow && <p className="mt-3 text-base font-medium text-foreground">Still checking — this can take up to a minute.</p>}
+      <h1 className="mt-7 text-2xl font-semibold text-foreground">{t("loading.heading")}</h1>
+      <p className="mt-3 text-base text-muted-foreground">{t("loading.body")}</p>
+      {slow && <p className="mt-3 text-base font-medium text-foreground">{t("loading.slow")}</p>}
     </section>
   );
 }
 
-const errorDetails = {
-  network: { title: "We can’t reach the server", icon: WifiOff },
-  timeout: { title: "This is taking too long", icon: Clock },
-  http: { title: "The server ran into a problem", icon: TriangleAlert },
-  response: { title: "Something went wrong", icon: TriangleAlert },
-  config: { title: "The app isn’t connected to a server", icon: TriangleAlert },
+const errorIcons = {
+  network: WifiOff,
+  timeout: Clock,
+  http: TriangleAlert,
+  response: TriangleAlert,
+  config: TriangleAlert,
 };
 
+/** The error's title and message in the UI language, by its kind. */
+function useErrorText(error: ApiError): { title: string; body: string } {
+  const { t } = useI18n();
+  return {
+    title: t(`error.${error.kind}.title`),
+    body: t(`error.${error.kind}.body`, { seconds: REQUEST_TIMEOUT_MS / 1000 }),
+  };
+}
+
+/** What the server said about an HTTP error, as it said it (in English). */
+function ServerDetail({ error }: { error: ApiError }) {
+  const { t } = useI18n();
+  if (!error.detail) return null;
+  return (
+    <span className="block text-sm text-muted-foreground">
+      {t("error.serverSaid")} <span lang="en">{error.detail}</span>
+    </span>
+  );
+}
+
 function ErrorScreen({ error, onRetry, onStartOver }: { error: ApiError; onRetry: () => void; onStartOver: () => void }) {
-  const details = errorDetails[error.kind];
-  const Icon = details.icon;
+  const { t } = useI18n();
+  const { title, body } = useErrorText(error);
+  const Icon = errorIcons[error.kind];
   return (
     <section className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-5 text-center" role="alert">
       <div className="flex size-16 items-center justify-center rounded-full border border-warning/30 bg-surface">
         <Icon className="size-8 text-warning" />
       </div>
-      <h1 className="mt-7 text-2xl font-semibold text-foreground">{details.title}</h1>
-      <p className="mt-3 text-base leading-7 text-muted-foreground">{error.message}</p>
-      {error.status !== null && <p className="mt-2 text-xs text-muted-foreground">Error code {error.status}</p>}
+      <h1 className="mt-7 text-2xl font-semibold text-foreground">{title}</h1>
+      <p className="mt-3 text-base leading-7 text-muted-foreground">
+        {body}
+        <ServerDetail error={error} />
+      </p>
+      {error.status !== null && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t("error.code", { status: String(error.status) })}
+        </p>
+      )}
       <div className="mt-8 flex flex-wrap justify-center gap-3">
-        <Button variant="hero" size="xl" onClick={onRetry}>Try again</Button>
-        <Button variant="ghost" size="xl" onClick={onStartOver}>Start over</Button>
+        <Button variant="hero" size="xl" onClick={onRetry}>
+          {t("action.tryAgain")}
+        </Button>
+        <Button variant="ghost" size="xl" onClick={onStartOver}>
+          {t("action.startOver")}
+        </Button>
       </div>
     </section>
   );
@@ -311,8 +409,12 @@ type ResultsScreenProps = {
   response: MatchResponse;
   /** The follow-up question to show, or null. */
   followUp: FollowUp | null;
-  /** The original search's language; the follow-up's income choices use it. */
+  /** The language the results on screen were searched in. Follow-ups keep
+   * it, and the income choices put its words into the answer. */
   language: Language;
+  /** The UI language. When it differs, "Search again" offers the results in it. */
+  uiLanguage: Language;
+  onSearchAgain: () => void;
   answer: string;
   setAnswer: (value: string) => void;
   onAnswer: (event: FormEvent) => void;
@@ -331,6 +433,8 @@ function ResultsScreen({
   response,
   followUp,
   language,
+  uiLanguage,
+  onSearchAgain,
   answer,
   setAnswer,
   onAnswer,
@@ -343,6 +447,9 @@ function ResultsScreen({
   responseVersion,
   onCorrect,
 }: ResultsScreenProps) {
+  const { t } = useI18n();
+  const resultsLang = LANGUAGE_CODES[language];
+  const uiLang = LANGUAGE_CODES[uiLanguage];
   const sortedResults = [...response.results].sort(
     (a, b) => statusOrder[a.status] - statusOrder[b.status]
   );
@@ -352,34 +459,62 @@ function ResultsScreen({
     needs_checking: sortedResults.filter((scheme) => scheme.status === "needs_checking").length,
     not_eligible: sortedResults.filter((scheme) => scheme.status === "not_eligible").length,
   };
-  const countSummary = [
-    counts.eligible > 0 && `${counts.eligible} eligible`,
-    counts.needs_checking > 0 && `${counts.needs_checking} needs checking`,
-    counts.not_eligible > 0 && `${counts.not_eligible} not eligible`,
-  ]
-    .filter(Boolean)
+  const countSummary = (["eligible", "needs_checking", "not_eligible"] as const)
+    .filter((status) => counts[status] > 0)
+    .map((status) => t(`results.count.${status}`, { n: counts[status] }))
     .join(" · ");
 
   return (
     <section className="mx-auto max-w-6xl px-5 pb-24 pt-10 sm:px-8 sm:pt-14">
-      <Button variant="ghost" onClick={onStartOver} className="mb-8 px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"><ArrowLeft /> Start over</Button>
+      <Button
+        variant="ghost"
+        onClick={onStartOver}
+        className="mb-8 px-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+      >
+        <ArrowLeft /> {t("action.startOver")}
+      </Button>
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-sm font-semibold text-primary">Your matches</p>
-          <h1 className="mt-2 text-3xl font-bold text-foreground sm:text-4xl">Schemes worth exploring</h1>
+          <p className="text-sm font-semibold text-primary">{t("results.kicker")}</p>
+          <h1 className="mt-2 text-3xl font-bold text-foreground sm:text-4xl">
+            {t("results.heading")}
+          </h1>
         </div>
         <p className="text-base text-muted-foreground">
-          {response.results.length} potential matches found
+          {t("results.found", { n: response.results.length })}
           {countSummary && <span className="block text-sm sm:text-right">{countSummary}</span>}
         </p>
       </div>
+
+      {uiLanguage !== language && (
+        <div
+          className="mt-6 flex flex-col gap-3 rounded-lg border border-primary/30 bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+          role="status"
+        >
+          <p className="flex items-center gap-3 text-base text-foreground">
+            <Languages className="size-5 shrink-0 text-primary" aria-hidden="true" />
+            {t("results.searchAgain", { language: t(`language.${uiLang}`) })}
+          </p>
+          <Button
+            variant="hero"
+            size="lg"
+            onClick={onSearchAgain}
+            disabled={updating}
+            className="shrink-0"
+          >
+            {t("results.searchAgain.button")}
+          </Button>
+        </div>
+      )}
 
       {updating && (
         <div className="mt-6 flex items-center gap-3 rounded-lg border border-primary/30 bg-surface px-5 py-4" aria-live="polite">
           <LoaderCircle className="size-5 shrink-0 animate-spin text-primary" />
           <p className="text-base text-foreground">
-            Updating your results...
-            {slow && <span className="block text-sm text-muted-foreground">Still checking — this can take up to a minute.</span>}
+            {t("results.updating")}
+            {slow && (
+              <span className="block text-sm text-muted-foreground">{t("loading.slow")}</span>
+            )}
           </p>
         </div>
       )}
@@ -389,7 +524,10 @@ function ResultsScreen({
       {response.notice && (
         <div className="mt-6 flex gap-3 rounded-lg border border-warning/40 bg-warning/10 px-5 py-4" role="status">
           <Info className="mt-0.5 size-5 shrink-0 text-warning" />
-          <p className="text-base font-medium leading-7 text-foreground">{response.notice}</p>
+          {/* From the API, in the language the results were searched in. */}
+          <p className="text-base font-medium leading-7 text-foreground" lang={resultsLang}>
+            {response.notice}
+          </p>
         </div>
       )}
 
@@ -413,63 +551,61 @@ function ResultsScreen({
 
       {sortedResults.length === 0 ? (
         <div className="mt-8 rounded-lg border border-border bg-card px-6 py-10 text-center">
-          <p className="text-lg font-semibold text-card-foreground">No schemes found for this description</p>
-          <p className="mt-2 text-base text-muted-foreground">Try describing your work, state, age, income or family in a little more detail.</p>
+          <p className="text-lg font-semibold text-card-foreground">{t("results.none.title")}</p>
+          <p className="mt-2 text-base text-muted-foreground">{t("results.none.body")}</p>
         </div>
       ) : (
         <div className="mt-8 grid gap-5">
           {sortedResults.map((scheme) => <SchemeCard key={scheme.slug} scheme={scheme} />)}
         </div>
       )}
-      <p className="mt-8 text-sm leading-6 text-muted-foreground">Eligibility is based on the information you shared. Please confirm final requirements on the official scheme website before applying.</p>
+      <p className="mt-8 text-sm leading-6 text-muted-foreground">{t("results.disclaimer")}</p>
     </section>
   );
 }
 
 function ErrorBanner({ error, onRetry }: { error: ApiError; onRetry: () => void }) {
-  const details = errorDetails[error.kind];
-  const Icon = details.icon;
+  const { t } = useI18n();
+  const { title, body } = useErrorText(error);
+  const Icon = errorIcons[error.kind];
   return (
     <div className="mt-6 flex flex-col gap-3 rounded-lg border border-warning/40 bg-surface px-5 py-4 sm:flex-row sm:items-center sm:justify-between" role="alert">
       <div className="flex gap-3">
         <Icon className="mt-0.5 size-5 shrink-0 text-warning" />
         <p className="text-base text-foreground">
-          <span className="font-semibold">{details.title}.</span> {error.message}
-          <span className="block text-sm text-muted-foreground">
-            The results below are from before your latest change.
-          </span>
+          <span className="font-semibold">{title}.</span> {body}
+          <ServerDetail error={error} />
+          <span className="block text-sm text-muted-foreground">{t("error.staleResults")}</span>
         </p>
       </div>
-      <Button variant="hero" size="lg" onClick={onRetry} className="shrink-0">Try again</Button>
+      <Button variant="hero" size="lg" onClick={onRetry} className="shrink-0">
+        {t("action.tryAgain")}
+      </Button>
     </div>
   );
 }
 
-/** "28 March 2024" from the API's "2024-03-28" (read as a calendar date, so
- * the day does not shift with the viewer's time zone). */
-function formatSchemeDate(value: string | null): string | null {
-  if (!value) return null;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
-}
-
 const statusDetails = {
-  eligible: { label: "Eligible", className: "border-success/30 bg-success/15 text-success", icon: Check },
-  needs_checking: { label: "Needs checking", className: "border-warning/30 bg-warning/15 text-warning", icon: Search },
-  not_eligible: { label: "Not eligible", className: "border-neutral-status/40 bg-neutral-status/15 text-neutral-status-foreground", icon: ShieldCheck },
+  eligible: { className: "border-success/30 bg-success/15 text-success", icon: Check },
+  needs_checking: { className: "border-warning/30 bg-warning/15 text-warning", icon: Search },
+  not_eligible: {
+    className: "border-neutral-status/40 bg-neutral-status/15 text-neutral-status-foreground",
+    icon: ShieldCheck,
+  },
 };
 
+/** The scheme's own conditions, quoted as they are (the corpus is English). */
 function ConditionList({ items }: { items: Condition[] }) {
+  const { t } = useI18n();
   return (
     <ul className="space-y-2 text-sm leading-6 text-muted-foreground">
       {items.map((item, index) => (
         <li key={`${index}-${item.text}`} className="flex gap-2">
           <span aria-hidden="true">•</span>
           <span>
-            {item.text}
+            <span lang="en">{item.text}</span>
             {!item.verbatim && (
-              <span className="ml-1 text-xs text-muted-foreground/70">(our reading of the scheme text — verify on the official page)</span>
+              <span className="ml-1 text-xs text-muted-foreground/70">{t("note.notVerbatim")}</span>
             )}
           </span>
         </li>
@@ -478,10 +614,14 @@ function ConditionList({ items }: { items: Condition[] }) {
   );
 }
 
+/** One scheme. Labels are in the UI language. The scheme's name and its own
+ * text (rule, conditions, documents) are English, as the corpus is; the
+ * reason is in the language the results were searched in. */
 function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
+  const { locale, searchLocale, t } = useI18n();
   const status = statusDetails[scheme.status];
   const StatusIcon = status.icon;
-  const date = formatSchemeDate(scheme.last_updated);
+  const date = formatDate(scheme.last_updated, locale);
   const hasDocuments = scheme.documents.length > 0;
 
   return (
@@ -489,15 +629,34 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            {scheme.level && <Badge variant="outline" className="border-primary/30 bg-primary/10 uppercase text-primary">{scheme.level}</Badge>}
-            <Badge variant="outline" className={status.className}><StatusIcon className="mr-1.5 size-3.5" />{status.label}</Badge>
+            {scheme.level && (
+              <Badge
+                variant="outline"
+                className="border-primary/30 bg-primary/10 uppercase text-primary"
+              >
+                {t(`level.${scheme.level}`)}
+              </Badge>
+            )}
+            <Badge variant="outline" className={status.className}>
+              <StatusIcon className="mr-1.5 size-3.5" />
+              {t(`status.${scheme.status}`)}
+            </Badge>
           </div>
-          <h2 className="mt-4 text-2xl font-bold text-card-foreground">{scheme.scheme_name}</h2>
-          <p className="mt-3 max-w-3xl text-base leading-7 text-muted-foreground">{scheme.reason}</p>
+          <h2 className="mt-4 text-2xl font-bold text-card-foreground" lang="en">
+            {scheme.scheme_name}
+          </h2>
+          <p
+            className="mt-3 max-w-3xl text-base leading-7 text-muted-foreground"
+            lang={searchLocale}
+          >
+            {scheme.reason}
+          </p>
         </div>
         {scheme.apply_url && (
           <Button asChild variant="hero" size="lg" className="w-full shrink-0 sm:w-auto">
-            <a href={scheme.apply_url} target="_blank" rel="noreferrer">View &amp; apply on myScheme (official site) <ArrowUpRight /></a>
+            <a href={scheme.apply_url} target="_blank" rel="noreferrer">
+              {t("card.apply")} <ArrowUpRight />
+            </a>
           </Button>
         )}
       </div>
@@ -505,7 +664,7 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
       {scheme.requires_dependent_note && (
         <p className="mt-5 flex items-center gap-2 text-sm text-foreground">
           <Users className="size-4 shrink-0 text-warning" />
-          This scheme also has conditions about dependents — check the official page.
+          {t("card.dependents")}
         </p>
       )}
 
@@ -514,7 +673,7 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
           {scheme.checks.length > 0 && (
             <AccordionItem value="checks" className="border-none">
               <AccordionTrigger className="py-2 text-base text-foreground hover:text-primary hover:no-underline">
-                How we checked this ({scheme.checks.length})
+                {t("card.checks", { n: scheme.checks.length })}
               </AccordionTrigger>
               <AccordionContent className="pt-2">
                 <CheckList checks={scheme.checks} />
@@ -524,7 +683,7 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
           {scheme.caveat_items.length > 0 && (
             <AccordionItem value="caveats" className="border-none">
               <AccordionTrigger className="py-2 text-base text-foreground hover:text-primary hover:no-underline">
-                Conditions to check ({scheme.caveat_items.length})
+                {t("card.caveats", { n: scheme.caveat_items.length })}
               </AccordionTrigger>
               <AccordionContent className="pt-2"><ConditionList items={scheme.caveat_items} /></AccordionContent>
             </AccordionItem>
@@ -532,22 +691,31 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
           {scheme.extra_items.length > 0 && (
             <AccordionItem value="also-noted" className="border-none">
               <AccordionTrigger className="py-2 text-base text-foreground hover:text-primary hover:no-underline">
-                Also noted for this scheme ({scheme.extra_items.length})
+                {t("card.extra", { n: scheme.extra_items.length })}
               </AccordionTrigger>
               <AccordionContent className="pt-2"><ConditionList items={scheme.extra_items} /></AccordionContent>
             </AccordionItem>
           )}
           {scheme.matched_clause && (
             <AccordionItem value="rule" className="border-none">
-              <AccordionTrigger className="py-2 text-base text-foreground hover:text-primary hover:no-underline">See the exact eligibility rule</AccordionTrigger>
-              <AccordionContent className="pt-2 text-base leading-7 text-muted-foreground">“{scheme.matched_clause}”</AccordionContent>
+              <AccordionTrigger className="py-2 text-base text-foreground hover:text-primary hover:no-underline">
+                {t("card.rule")}
+              </AccordionTrigger>
+              <AccordionContent className="pt-2 text-base leading-7 text-muted-foreground">
+                <span lang="en">“{scheme.matched_clause}”</span>
+              </AccordionContent>
             </AccordionItem>
           )}
         </Accordion>
         {hasDocuments && (
           <div>
-            <p className="flex items-center gap-2 text-sm font-semibold text-gold-soft"><FileText className="size-4" /> Documents you may need</p>
-            <ul className="mt-3 grid gap-2 text-sm text-muted-foreground sm:grid-cols-2 md:grid-cols-1">
+            <p className="flex items-center gap-2 text-sm font-semibold text-gold-soft">
+              <FileText className="size-4" /> {t("card.documents")}
+            </p>
+            <ul
+              className="mt-3 grid gap-2 text-sm text-muted-foreground sm:grid-cols-2 md:grid-cols-1"
+              lang="en"
+            >
               {scheme.documents.map((document, index) => (
                 <li key={`${index}-${document}`} className="flex items-center gap-2"><span className="size-1.5 rounded-full bg-primary" />{document}</li>
               ))}
@@ -558,7 +726,7 @@ function SchemeCard({ scheme }: { scheme: SchemeMatch }) {
 
       <div className="mt-6 border-t border-border pt-4">
         <p className="text-xs text-muted-foreground">
-          {date ? `Scheme details as of ${date} (myScheme)` : "Scheme details date not available (myScheme)"}
+          {date ? t("card.date", { date }) : t("card.noDate")}
         </p>
       </div>
     </article>

@@ -2,7 +2,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DERIVED_NOTE, UnderstoodPanel } from "@/components/understood-panel";
+import { UnderstoodPanel } from "@/components/understood-panel";
+import { translate } from "@/lib/i18n";
+
+const DERIVED_NOTE = translate("en", "mark.derived");
 import { matchRequestBody } from "@/lib/api";
 import type { Corrections } from "@/lib/profile-fields";
 import type { ProfileConfidence } from "@/lib/scheme-matches";

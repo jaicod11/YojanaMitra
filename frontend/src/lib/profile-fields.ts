@@ -8,6 +8,8 @@
  * them.
  */
 
+import { formatMoney, formatNumber, translate, type Locale } from "@/lib/i18n";
+
 // BEGIN EDITABLE_FIELDS
 // prettier-ignore
 export const EDITABLE_FIELDS = {
@@ -40,143 +42,154 @@ export function isEditable(field: string): field is EditableField {
   return Object.prototype.hasOwnProperty.call(EDITABLE_FIELDS, field);
 }
 
-/** Labels for every profile field the API can return, editable or not. */
-export const FIELD_LABELS: Record<string, string> = {
-  occupation: "Work",
-  state: "State",
-  age: "Age",
-  gender: "Gender",
-  annual_income_inr: "Income per year (₹)",
-  land_acres: "Land (acres)",
-  caste_category: "Caste category",
-  family: "Family",
-  education_class: "School class",
-  education_stage: "Level of study",
-  residence: "Village or town",
-  marital_status: "Marital status",
-  disability_percent: "Disability (%)",
-  is_minority: "Religious minority",
-  bpl_household: "Below poverty line (BPL)",
-  registered_construction_worker: "Registered with a construction workers' board",
-  prior_benefit_schemes: "Schemes you already get",
-  applying_for: "Asking for",
-};
+/** Every profile field the API can return, editable or not. Each has a label
+ * in every language (i18n.ts, `field.<name>`); the typecheck fails otherwise. */
+export const PROFILE_FIELDS = [
+  "occupation",
+  "state",
+  "age",
+  "gender",
+  "annual_income_inr",
+  "land_acres",
+  "caste_category",
+  "family",
+  "education_class",
+  "education_stage",
+  "residence",
+  "marital_status",
+  "disability_percent",
+  "is_minority",
+  "bpl_household",
+  "registered_construction_worker",
+  "prior_benefit_schemes",
+  "applying_for",
+] as const;
 
-const OPTION_LABELS: Record<string, Record<string, string>> = {
-  gender: { female: "Female", male: "Male", transgender: "Transgender" },
-  caste_category: {
-    SC: "Scheduled Caste (SC)",
-    ST: "Scheduled Tribe (ST)",
-    OBC: "Other Backward Class (OBC)",
-    EWS: "Economically Weaker Section (EWS)",
-    General: "General",
-  },
-  education_stage: {
-    school: "School (class 1–10)",
-    higher_secondary: "Class 11–12",
-    diploma: "Diploma, ITI or polytechnic",
-    undergraduate: "Undergraduate degree",
-    postgraduate: "Postgraduate",
-    doctoral: "PhD or doctoral",
-  },
-  residence: { rural: "Village (rural)", urban: "Town or city (urban)" },
-  marital_status: {
-    married: "Married",
-    unmarried: "Unmarried",
-    widowed: "Widowed",
-    divorced: "Divorced",
-    separated: "Separated",
-    abandoned: "Abandoned",
-  },
-  applying_for: {
-    self: "Yourself",
-    child: "Your child",
-    spouse: "Your spouse",
-    parent: "Your parent",
-    other: "Someone else",
-  },
-};
+export type ProfileField = (typeof PROFILE_FIELDS)[number];
+// Every editable field is a profile field (a type error here otherwise).
+const EDITABLE_ARE_PROFILE_FIELDS: readonly ProfileField[] = EDITABLE_FIELD_NAMES;
+void EDITABLE_ARE_PROFILE_FIELDS;
 
-export function fieldLabel(field: string): string {
-  return FIELD_LABELS[field] ?? field.replaceAll("_", " ");
+export function isProfileField(field: string): field is ProfileField {
+  return (PROFILE_FIELDS as readonly string[]).includes(field);
+}
+
+/** The values shown by a label rather than as they are (i18n.ts,
+ * `option.<field>.<value>`). State names and free text are shown as the API
+ * sends them. */
+export const LABELLED_OPTIONS = {
+  gender: EDITABLE_FIELDS.gender.values,
+  caste_category: EDITABLE_FIELDS.caste_category.values,
+  education_stage: EDITABLE_FIELDS.education_stage.values,
+  residence: EDITABLE_FIELDS.residence.values,
+  marital_status: EDITABLE_FIELDS.marital_status.values,
+  applying_for: ["self", "child", "spouse", "parent", "other"],
+} as const;
+
+type LabelledField = keyof typeof LABELLED_OPTIONS;
+export type OptionKey = {
+  [F in LabelledField]: `option.${F}.${(typeof LABELLED_OPTIONS)[F][number]}`;
+}[LabelledField];
+
+function optionKey(field: string, value: string): OptionKey | null {
+  if (!Object.prototype.hasOwnProperty.call(LABELLED_OPTIONS, field)) return null;
+  const values: readonly string[] = LABELLED_OPTIONS[field as LabelledField];
+  return values.includes(value) ? (`option.${field}.${value}` as OptionKey) : null;
+}
+
+export function fieldLabel(field: string, locale: Locale): string {
+  return isProfileField(field) ? translate(locale, `field.${field}`) : field.replaceAll("_", " ");
 }
 
 /** The choices for an enum or yes/no field, as [value, label] pairs. */
-export function fieldOptions(field: EditableField): [string, string][] {
+export function fieldOptions(field: EditableField, locale: Locale): [string, string][] {
   const spec = EDITABLE_FIELDS[field];
   if (spec.type === "boolean") {
     return [
-      ["true", "Yes"],
-      ["false", "No"],
+      ["true", translate(locale, "value.yes")],
+      ["false", translate(locale, "value.no")],
     ];
   }
   if (spec.type !== "enum") return [];
-  const labels = OPTION_LABELS[field] ?? {};
-  return spec.values.map((value) => [value, labels[value] ?? value]);
+  return spec.values.map((value) => {
+    const key = optionKey(field, value);
+    return [value, key ? translate(locale, key) : value];
+  });
 }
 
-/** A profile value as the panel shows it. */
-export function displayValue(field: string, value: unknown): string {
-  if (value === null || value === undefined) return "Not given";
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+/** A profile value as the panel shows it. Numbers are in the Indian style
+ * (1,50,000) with Latin digits, and income with ₹; display only. */
+export function displayValue(field: string, value: unknown, locale: Locale): string {
+  if (value === null || value === undefined) return translate(locale, "value.notGiven");
+  if (typeof value === "boolean") return translate(locale, value ? "value.yes" : "value.no");
   if (Array.isArray(value)) return value.join(", ");
   if (typeof value === "number") {
-    return field === "annual_income_inr"
-      ? `₹${value.toLocaleString("en-IN")}`
-      : value.toLocaleString("en-IN");
+    return field === "annual_income_inr" ? formatMoney(value) : formatNumber(value);
   }
   if (typeof value === "string") {
+    const key = optionKey(field, value);
+    if (key) return translate(locale, key);
     if (field === "family") return value.replaceAll("_", " ");
-    return OPTION_LABELS[field]?.[value] ?? value;
+    return value;
   }
   return String(value);
+}
+
+/** "en" when displayValue() shows the API's own English words (a state, an
+ * occupation, a family description, scheme names) rather than a label or a
+ * number; null otherwise. */
+export function valueLang(field: string, value: unknown): "en" | null {
+  if (Array.isArray(value)) return "en";
+  if (typeof value === "string" && optionKey(field, value) === null) return "en";
+  return null;
 }
 
 /** A value as the text an editor starts from. */
 export function draftOf(field: EditableField, value: unknown): string {
   if (value === null || value === undefined) {
-    const options = fieldOptions(field);
-    return options[0]?.[0] ?? "";
+    const spec = EDITABLE_FIELDS[field];
+    if (spec.type === "boolean") return "true";
+    return spec.type === "enum" ? (spec.values[0] ?? "") : "";
   }
   return String(value);
 }
 
-/** The editor's text as a correction value, or what is wrong with it. The
- * checks mirror the API's, so a bad value is caught here rather than as a 422. */
+/** The editor's text as a correction value, or what is wrong with it, in the
+ * UI language. The checks mirror the API's, so a bad value is caught here
+ * rather than as a 422. */
 export function parseDraft(
   field: EditableField,
   raw: string,
+  locale: Locale,
 ): { value: CorrectionValue } | { error: string } {
   const spec = EDITABLE_FIELDS[field];
   const text = raw.trim();
   switch (spec.type) {
     case "text": {
       const value = text.replace(/\s+/g, " ").toLowerCase();
-      if (!value) return { error: "Type something, or use Remove instead." };
+      if (!value) return { error: translate(locale, "validate.textEmpty") };
       if (value.length > spec.max_length) {
-        return { error: `Use at most ${spec.max_length} characters.` };
+        return { error: translate(locale, "validate.textLong", { max: spec.max_length }) };
       }
       return { value };
     }
     case "enum":
       return (spec.values as readonly string[]).includes(text)
         ? { value: text }
-        : { error: "Choose one of the options." };
+        : { error: translate(locale, "validate.option") };
     case "boolean":
       return text === "true" || text === "false"
         ? { value: text === "true" }
-        : { error: "Choose Yes or No." };
+        : { error: translate(locale, "validate.yesNo") };
     case "integer":
     case "number": {
       const value = Number(text);
       const whole = spec.type === "integer";
       if (!text || !Number.isFinite(value) || (whole && !Number.isInteger(value))) {
-        return { error: whole ? "Enter a whole number." : "Enter a number." };
+        return { error: translate(locale, whole ? "validate.whole" : "validate.number") };
       }
       if (value < spec.min || value > spec.max) {
-        return {
-          error: `Enter a number from ${spec.min.toLocaleString("en-IN")} to ${spec.max.toLocaleString("en-IN")}.`,
-        };
+        return { error: translate(locale, "validate.range", { min: spec.min, max: spec.max }) };
       }
       return { value };
     }

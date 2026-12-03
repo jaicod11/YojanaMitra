@@ -268,6 +268,23 @@ def unknown_scheme_name(*texts):
     return next((name for name in seen if not _matches_corpus(name)), None)
 
 
+# The notice in the search's language. ta and bn get English, as they do for
+# the code-written reasons (generate.TEMPLATE_LANGUAGES). The English text is
+# the one this notice always had; the hi and te texts are listed for review in
+# docs/TRANSLATIONS_REVIEW.md. Text only: nothing reads it to decide a status.
+NOTICE = {
+    "en": "We couldn't find a scheme called {name}. Here are schemes that may fit your situation.",
+    "hi": "{name} नाम की कोई योजना हमें नहीं मिली। नीचे कुछ योजनाएँ दी गई हैं जो आपकी स्थिति में काम आ सकती हैं।",
+    "te": "{name} అనే పథకం మాకు దొరకలేదు. మీ పరిస్థితికి సరిపోయే కొన్ని పథకాలు కింద ఇచ్చాం.",
+}
+
+
+def scheme_notice(name, language):
+    """The notice for a scheme the person named that the corpus doesn't have,
+    in their language, or in English for any other language."""
+    return NOTICE.get(language, NOTICE["en"]).replace("{name}", name)
+
+
 # ---------------------------------------------------------------------------
 # "From your words": the evidence shown next to each understood field
 # ---------------------------------------------------------------------------
@@ -709,7 +726,7 @@ def match_schemes(request: MatchRequest):
             for k in PROFILE_KEYS if profile.get(k) not in (None, []) or corrected.get(k) == "removed"],
         clarifying_question=question,
         clarifying_field=question_field,
-        notice=(f"We couldn't find a scheme called {name}. Here are schemes that may fit your situation."
+        notice=(scheme_notice(name, language)
                 if (name := unknown_scheme_name(text, u["search_query_en"])) else None),
         results=results,
     )

@@ -14,6 +14,10 @@ export const LANGUAGE_CODES = {
 export type Language = keyof typeof LANGUAGE_CODES;
 export type LanguageCode = (typeof LANGUAGE_CODES)[Language];
 export const LANGUAGES = Object.keys(LANGUAGE_CODES) as Language[];
+/** The language for each code: LANGUAGE_CODES the other way round. */
+export const LANGUAGE_BY_CODE = Object.fromEntries(
+  LANGUAGES.map((language) => [LANGUAGE_CODES[language], language]),
+) as Record<LanguageCode, Language>;
 
 export type Confidence = "high" | "medium" | "low";
 
