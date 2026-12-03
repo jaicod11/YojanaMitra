@@ -160,6 +160,10 @@ def test_a_date_with_one_reading_is_high_confidence(text, born, age):
     "मेरी पत्नी की जन्मतिथि 11/11/1990 है",
     "మా అబ్బాయి పుట్టిన తేదీ 11-11-2010",
     "నా భార్య పుట్టిన తేదీ 11 నవంబర్ 1990",
+    "मेरा बेटा 11/11/2010 को पैदा हुआ",                    # the #22 cues too
+    "मेरी बेटी 11/11/2012 को जन्मी",
+    "మా కూతురు 11-11-2012న జన్మించింది",
+    "मैं किसान हूँ।बेटी का जन्म 11/11/2010 को हुआ",          # no space after a danda (#22; #21 read 16)
 ])
 def test_a_relative_in_the_same_sentence_rules_the_date_out(text):
     assert read(text) is None
@@ -180,12 +184,124 @@ def test_no_birth_cue_in_the_description_no_age(text):
     assert read(text) is None
 
 
-def test_dates_that_disagree_give_no_age():
-    assert read("born 11/11/1987, birth certificate says 1/1/1990") is None
+@pytest.mark.parametrize("text", [
+    "born 11/11/1987, DOB 1/1/1990",                      # one sentence, each date with its own cue
+    "Born 11/11/1987. My DOB is 1/1/1990.",               # two sentences
+])
+def test_dates_that_disagree_give_no_age(text):
+    assert read(text) is None
 
 
 def test_numbers_inside_a_longer_run_are_not_a_date():
     assert read("born, phone 11-11-19871") is None
+
+
+# ---------------------------------------------------------------------------
+# A document's or an event's date is not a date of birth (#22)
+# ---------------------------------------------------------------------------
+
+def cues_in(text):
+    return [c["cue"] for c in dob.candidates(text, TODAY)]
+
+
+def test_a_birth_certificate_issued_on_a_date_gives_no_age():
+    text = "my birth certificate was issued on 5 June 2010"
+    assert read(text) is None
+    assert cues_in(text) == [False]                        # "birth" in a document's name is no cue
+    assert dob.from_reply(text, TODAY) is None             # and "issued" rules the date out even as a reply
+
+
+def test_the_date_at_the_birth_cue_wins_over_a_certificate_date():
+    text = "I was born on 5 June 1987 and got my birth certificate on 2 March 2001"
+    assert read(text) == (date(1987, 6, 5), 39, "high", "born on 5 June 1987")
+
+
+def test_a_date_next_to_issued_is_skipped():
+    text = "DOB 11/11/1987, Aadhaar issued 3/4/2015"
+    assert read(text) == (NOV_11_1987, 39, "high", "DOB 11/11/1987")
+    assert [c["document"] for c in dob.candidates(text, TODAY)] == [False, True]
+
+
+@pytest.mark.parametrize("text", [
+    "Birth cert: 5 June 2010",
+    "birth-certificate 05/06/2010",
+    "जन्म प्रमाण पत्र 5 जून 2010",
+    "जन्म प्रमाणपत्र: 05/06/2010",
+    "జనన ధృవీకరణ పత్రం 05-06-2010",
+    "జన్మ ధృవీకరణ పత్రం 05-06-2010",
+])
+def test_birth_in_a_document_name_is_not_a_cue(text):
+    assert read(text) is None
+    assert cues_in(text) == [False]
+
+
+@pytest.mark.parametrize("text", [
+    "DOB proof: Aadhaar issued on 05/06/1990",
+    "Date of birth record dated 5 June 1990",
+    "Birth record registered on the 5th of June 1990",
+    "DOB letter received Jun 5, 1990",
+    "DOB proof valid till 05/06/1990",
+    "DOB card expiry date: 1990-06-05",
+    "Birth record applied on 05.06.1990",
+    "जन्म का रिकॉर्ड 5 जून 1990 को जारी हुआ",
+    "जन्मतिथि का पंजीकरण तिथि 05/06/1990",
+    "जन्म का कागज़ जारी करने की तिथि ०५/०६/१९९०",
+    "जन्म रिकॉर्ड 05/06/1990 से मान्य",
+    "జన్మ రికార్డు 05-06-1990న జారీ చేశారు",
+    "పుట్టిన తేదీ నమోదు తేదీ: 05-06-1990",
+    "జన్మ పత్రం ౦౫-౦౬-౧౯౯౦ నాడు అందుకున్నాను",
+    "జన్మ రికార్డు నమోదైన తేదీ 05-06-1990",                  # a Telugu ending changes the stem's vowel
+    "జన్మ రికార్డు స్వీకరించిన తేదీ 05-06-1990",              # the word runs on past its stem
+])
+def test_a_date_with_a_document_or_event_word_next_to_it_is_skipped(text):
+    assert read(text) is None                              # a birth cue in the sentence doesn't save it
+    assert dob.from_reply(text, TODAY) is None
+    assert [c["document"] for c in dob.candidates(text, TODAY)] == [True]
+
+
+def test_an_english_event_word_after_a_date_does_not_claim_it():
+    # English puts the event word before its date ("issued on 3/4/2015").
+    assert read("DOB 11/11/1987 issued on 3/4/2015")[1] == 39
+
+
+def test_a_comma_breaks_the_link():
+    assert read("Aadhaar issued, DOB 05/06/1990")[1] == 36
+    assert read("मेरा जन्म 11/11/1987 को हुआ, पंजीकरण 3/4/2015 को")[1:] == (39, "high", "जन्म 11/11/1987")
+
+
+def test_more_than_three_linking_words_break_the_link():
+    assert read("DOB issued on the date of the 05/06/1990")[1] == 36
+
+
+@pytest.mark.parametrize("text, evidence", [
+    ("Born on 11/11/1987, moved to Hyderabad on 5/6/2001", "Born on 11/11/1987"),
+    ("I was born on 11 Nov 1987 and married on 2 May 2010", "born on 11 Nov 1987"),
+    ("मेरा जन्म 11 नवंबर 1987 को हुआ और शादी 2 मई 2010 को", "जन्म 11 नवंबर 1987"),
+])
+def test_of_several_dates_only_the_one_at_the_cue_counts(text, evidence):
+    assert read(text) == (NOV_11_1987, 39, "high", evidence)
+
+
+@pytest.mark.parametrize("text, evidence", [
+    ("मैं 11 नवंबर 1987 को पैदा हुआ था", "11 नवंबर 1987 को पैदा हुआ"),
+    ("मैं 11 नवंबर 1987 को पैदा हुई।", "11 नवंबर 1987 को पैदा हुई"),
+    ("मैं 11/11/1987 को जन्मा", "11/11/1987 को जन्मा"),
+    ("मैं 11/11/1987 को जन्मी थी", "11/11/1987 को जन्मी"),
+    ("నేను 11 నవంబర్ 1987న జన్మించాను", "11 నవంబర్ 1987న జన్మించాను"),
+    ("11-11-1987న జన్మించింది", "11-11-1987న జన్మించింది"),
+])
+def test_the_added_birth_cues(text, evidence):
+    # The cue is the whole word, so evidence after the date never stops
+    # inside one ("जन्म" of "जन्मा").
+    assert read(text) == (NOV_11_1987, 39, "high", evidence)
+    assert main.shown_evidence(evidence, text) == evidence
+
+
+def test_a_danda_ends_a_word_even_with_no_space_after_it():
+    # A danda is punctuation, not part of a word: a cue right after one
+    # counts, and a cue never runs on into it.
+    assert read("मैं किसान हूँ।जन्म 11/11/1987")[1:] == (39, "high", "जन्म 11/11/1987")
+    assert read("मैं 11/11/1987 को जन्मा।मैं किसान हूँ")[3] == "11/11/1987 को जन्मा"
 
 
 # ---------------------------------------------------------------------------
@@ -431,6 +547,76 @@ def test_a_low_confidence_derived_age_never_produces_not_eligible(corpus):
 
 
 # ---------------------------------------------------------------------------
+# Property: a date used only with a document or event word never gives an age
+# ---------------------------------------------------------------------------
+
+EVENT_WORDS = {
+    "en": ["issued", "Issued", "dated", "registered", "REGISTERED", "applied", "received", "valid", "expiry"],
+    "hi": ["जारी", "पंजीकृत", "पंजीकरण", "आवेदन", "प्राप्त", "मान्य", "समाप्ति", "दिनांकित"],
+    "te": ["జారీ", "నమోదు", "నమోదైన", "దరఖాస్తు", "చెల్లుబాటు", "గడువు", "స్వీకరించిన", "అందుకున్న"],
+}
+# (word before the date, its links) and (date, its links, word after): how
+# each language attaches an event to a date.
+LINKS_BEFORE = {"en": ["", "on", "on:", ":", "date:", "date is", "till", "up to", "from", "on the"],
+                "hi": ["", "तिथि", "दिनांक", "करने की तिथि", "की तारीख:"],
+                "te": ["", "తేదీ", "తేదీ:", "చేసిన తేదీ"]}
+LINKS_AFTER = {"en": [], "hi": ["", "को", "से", "तक"], "te": ["న", " న", " నాడు", ""]}
+# What comes first in the sentence: nothing, a document's name, or a real
+# birth cue (True), which must not rescue the date. No relatives.
+LEADS = {"en": [("", False), ("My birth certificate", False), ("DOB proof:", True),
+                ("Date of birth record", True), ("Birth record", True)],
+         "hi": [("", False), ("मेरा जन्म प्रमाण पत्र", False), ("जन्म का रिकॉर्ड", True), ("जन्मतिथि का कागज़", True)],
+         "te": [("", False), ("నా జనన ధృవీకరణ పత్రం", False), ("జన్మ రికార్డు", True), ("పుట్టిన తేదీ పత్రం", True)]}
+MONTH_EN = ["January", "Feb", "March", "Apr", "May", "June", "Jul", "August", "Sept", "Oct", "November", "Dec"]
+SCRIPT = {"hi": ("ऀ", "ॿ"), "te": ("ఀ", "౿")}
+DIGITS = {"en": "0123456789", "hi": "०१२३४५६७८९", "te": "౦౧౨౩౪౫౬౭౮౯"}
+
+
+def month_name(m, lang):
+    if lang == "en":
+        return MONTH_EN[m - 1]
+    lo, hi = SCRIPT[lang]
+    return next(name for name in dob.MONTHS[m] if lo <= name[0] <= hi)
+
+
+def a_date(rng, born, lang):
+    """born written in one of the formats dob.py reads, in lang's month names and digits."""
+    d, m, y = born.day, born.month, born.year
+    shapes = [f"{d} {month_name(m, lang)} {y}", f"{d:02d}/{m:02d}/{y}", f"{d}-{m}-{y}", f"{d:02d}.{m:02d}.{y}",
+              f"{y}-{m:02d}-{d:02d}"]
+    if lang == "en":
+        shapes += [f"{MONTH_EN[m - 1]} {d}, {y}", f"{d}th of {MONTH_EN[m - 1]} {y}"]
+    text = rng.choice(shapes)
+    return text if rng.random() < 0.5 else text.translate(str.maketrans("0123456789", DIGITS[lang]))
+
+
+def test_a_date_used_only_with_a_document_word_never_gives_an_age():
+    rng = random.Random(22)
+    cued = 0
+    for _ in range(1500):
+        born = TODAY - timedelta(days=rng.randint(366, 110 * 365))
+        lang = rng.choice(["en", "hi", "te"])
+        when, word = a_date(rng, born, lang), rng.choice(EVENT_WORDS[lang])
+        if LINKS_AFTER[lang] and rng.random() < 0.5:
+            link = rng.choice(LINKS_AFTER[lang])
+            phrase = f"{when}{link} {word}" if lang == "te" and not link.startswith(" ") else f"{when} {link} {word}"
+        else:
+            phrase = f"{word} {rng.choice(LINKS_BEFORE[lang])} {when}"
+        lead, has_cue = rng.choice(LEADS[lang])
+        text = " ".join(f"{lead} {phrase}".split())
+        assert dob.from_description(text, TODAY) is None, text
+        assert dob.from_reply(text, TODAY) is None, text
+        # The same words without the event word do give the age, so the
+        # property isn't vacuous: the event word alone makes the difference.
+        control = " ".join(text.replace(word, " ", 1).split())
+        assert dob.from_reply(control, TODAY) is not None, control
+        if has_cue:
+            assert dob.from_description(control, TODAY) is not None, control
+            cued += 1
+    assert cued > 500
+
+
+# ---------------------------------------------------------------------------
 # scripts/check_dob.py
 # ---------------------------------------------------------------------------
 
@@ -440,7 +626,11 @@ def test_a_low_confidence_derived_age_never_produces_not_eligible(corpus):
     ("My son was born on 11/11/2010.", ("skipped", "a relative is named in that sentence")),
     ("born on 11/11/2030", ("skipped", "not a valid date of birth (not a real date, in the future, or an age "
                                        "outside 1-110)")),
-    ("born 11/11/1987, birth certificate 1/1/1990", ("skipped", "the dates that count give different ages")),
+    ("born 11/11/1987, DOB 1/1/1990", ("skipped", "the dates that count give different ages")),
+    ("my birth certificate was issued on 5 June 2010", ("skipped", "no birth cue in the date's sentence")),
+    ("DOB on file, Aadhaar issued 3/4/2015", ("skipped", "a document or event word is next to the date "
+                                                         "(issued, registered, valid till, ...)")),
+    ("born 11/11/1987, birth certificate 1/1/1990", ("filled", 39)),          # only the date at the cue
 ])
 def test_check_dob_says_what_dob_would_do(text, expected):
     kind, detail = check_dob.outcome(text, TODAY)

@@ -10,7 +10,8 @@ understanding, looks for dates in the text the person typed:
 - how many have a date but already have an age (dob.py doesn't run then);
 - for each entry with an empty age and a date: what dob.py would fill in from
   the description (the age and its confidence) or why it wouldn't (no cue, a
-  relative named, not a valid date of birth, dates that disagree).
+  relative named, a document or event word next to the date, not a valid
+  date of birth, dates that disagree).
 
 It makes no LLM call, loads no model and writes nothing. Entries are named by
 their gold id, or by their cache key when they are not a gold row, never by
@@ -36,13 +37,16 @@ CURRENT = "understand-v4.1"
 
 def outcome(text, today):
     """What dob.py does with a description: ("filled", Reading) or ("skipped", why)."""
-    found = dob.candidates(text, today)
-    if not any(c["cue"] for c in found):
+    cued = [c for c in dob.candidates(text, today) if c["cue"]]
+    if not cued:
         return "skipped", "no birth cue in the date's sentence"
-    cued = [c for c in found if c["cue"]]
-    if all(c["relative"] for c in cued):
+    own = [c for c in cued if not c["relative"]]
+    if not own:
         return "skipped", "a relative is named in that sentence"
-    if not any(c["reading"] for c in cued if not c["relative"]):
+    own = [c for c in own if not c["document"]]
+    if not own:
+        return "skipped", "a document or event word is next to the date (issued, registered, valid till, ...)"
+    if not any(dob.counts(c, cue_required=True) for c in own):
         return "skipped", "not a valid date of birth (not a real date, in the future, or an age outside 1-110)"
     reading = dob.from_description(text, today)
     return ("filled", reading) if reading else ("skipped", "the dates that count give different ages")

@@ -107,12 +107,22 @@ and turned on with `DOB_AGE=1`. It runs after the unit guard and before
 corrections, and only when understand() left the age empty
 (`backend/app/dob.py`):
 - In the description, a date counts only with a birth cue in the same
-  sentence: born, birth, DOB, date of birth, जन्म, जन्मतिथि, జన్మ,
-  పుట్టిన/పుట్టాను. If that sentence names a relative (son, daughter, wife,
-  husband, mother, father, child, and their Hindi and Telugu forms), the date
-  is skipped, because it may be someone else's birthday.
+  sentence: born, birth, DOB, date of birth, जन्म, जन्मतिथि, जन्मा/जन्मी,
+  पैदा हुआ/हुई, జన్మ, జన్మించాను/జన్మించింది, పుట్టిన/పుట్టాను. If that
+  sentence names a relative (son, daughter, wife, husband, mother, father,
+  child, and their Hindi and Telugu forms), the date is skipped, because it
+  may be someone else's birthday.
 - As the reply to a follow-up question about age, a bare date counts, since
   the question is the cue.
+- A document's or an event's date is not a date of birth:
+  - "birth" in a document's name is not a cue: birth certificate, birth
+    cert, जन्म प्रमाण पत्र, జనన ధృవీకరణ పత్రం;
+  - a date is skipped when an issue, registration, application, receipt,
+    validity or expiry word stands right next to it ("issued on 3/4/2015",
+    "3/4/2015 को जारी", "2015న జారీ"), even in a reply;
+  - when a sentence has several dates, only the one nearest a birth cue
+    counts ("born on 5 June 1987 and got my birth certificate on 2 March
+    2001" gives the age from 1987).
 - It reads "11 November 1987", "11 Nov 1987", "Nov 11, 1987", "11/11/1987",
   "11-11-1987", "11.11.1987", "1987-11-11", Hindi and Telugu month names, and
   Devanagari and Telugu digits.
@@ -639,6 +649,17 @@ the per-row records rather than read from a metrics block.
 - **Input styles are untested.** Every English gold description uses a
   first-person word, so terse input like "farmer, AP, 2 acres" hasn't been
   evaluated. An age stated without a first-person word can be dropped.
+- **The date-of-birth step (`DOB_AGE`) reads only what it lists.** No cached
+  query has a date of birth with a cue, so it has no measurement on real
+  input.
+  - **Cues:** only the listed birth words count. For example, జనన తేదీ
+    ("date of birth" in Telugu) is not one.
+  - **Documents:** only the listed document names and event words are
+    recognised. A date next to another document word, such as "Aadhaar
+    copy 3/4/2015", counts if a birth cue is in its sentence.
+  - **The safe direction:** a missed date leaves the age unknown. A date of
+    birth written right next to an event word is skipped too, for example
+    "DOB (as registered): 11/11/1987".
 
 ## Running it locally
 
@@ -796,10 +817,15 @@ cd frontend && npm run typecheck     # tsc --noEmit
     "high" otherwise), future dates, and ages over 110;
   - a relative in the sentence, no cue in the description, and a bare date
     as an age reply;
+  - document names, event words in English, Hindi and Telugu, several dates
+    in one sentence, and the added Hindi and Telugu cues;
   - through `/match`: a correction overrides the derived age, and with the
     flag off the output is unchanged;
   - a property test: a low-confidence derived age never makes a check fail
-    or a scheme "not eligible".
+    or a scheme "not eligible";
+  - a property test over 1,500 generated sentences: a date used only with a
+    document or event word never gives an age, even with a birth cue in the
+    sentence, while the same sentence without that word does.
 
 **Checks against the real data.** The tests can't read `data/`, so four
 read-only scripts check changes against it. None makes an LLM call:
