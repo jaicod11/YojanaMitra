@@ -125,8 +125,10 @@ class Guard:
 @pytest.fixture(autouse=True)
 def guard(monkeypatch):
     _VIOLATIONS.clear()
-    # Feature flags start off, as in production, whatever the shell has set.
-    monkeypatch.delenv("UNIT_GUARD", raising=False)
+    # Feature flags start off, as in production, whatever the shell has set:
+    # every flag main.FEATURE_FLAGS lists (#24; before, only UNIT_GUARD was).
+    for flag in main.FEATURE_FLAGS:
+        monkeypatch.delenv(flag, raising=False)
 
     def checked(opener):
         def open_checked(file, *args, **kwargs):

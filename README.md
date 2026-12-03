@@ -711,6 +711,25 @@ Open **http://localhost:8080**.
   cached one about 2 s.
 - **Health check:** `curl http://localhost:8000/health` shows each LLM
   provider's key state.
+- **Which flags are on:** two places show it, with names and on/off only.
+  Neither shows other variables' values or keys.
+  - At start-up, the server logs one line with every feature flag, before
+    the warm-up:
+
+    ```
+    INFO:     flags: UNIT_GUARD=off DOB_AGE=on
+    ```
+
+  - `/health` reports them as true or false:
+
+    ```bash
+    curl -s http://localhost:8000/health | python -m json.tool
+    # "flags": {"UNIT_GUARD": false, "DOB_AGE": true}, ...
+    ```
+
+  A flag is on only when its value is exactly `1`. Both places read the
+  server's own environment, as `/match` does on every request. A change to
+  `.env` takes effect after a restart.
 
 The classifier runs separately with `python scripts/classifier/run_all.py`,
 which takes about 5 minutes on an 8-core laptop.
@@ -842,6 +861,13 @@ cd frontend && npm run typecheck     # tsc --noEmit
     date more than three words from every cue, or behind a comma or full
     stop, never gives an age. With up to three linking words instead, it
     does, and as a reply it always does.
+
+- **Feature flags** (`tests/backend/test_flags.py`):
+  - every `FLAG` a module defines is listed in `main.FEATURE_FLAGS`, and
+    each test starts with all of them off, whatever the shell has set;
+  - the start-up line, for each combination: exactly one line, names and
+    on/off only, logged before the warm-up, with no other variable's value;
+  - `/health`'s `flags`: true or false only, read on every request.
 
 **Checks against the real data.** The tests can't read `data/`, so four
 read-only scripts check changes against it. None makes an LLM call:

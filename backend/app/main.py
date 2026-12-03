@@ -16,13 +16,16 @@ pick was already asked, the next field is picked from a copy of the matches
 with the asked fields taken out of each scheme's blocking_fields (see
 unasked_matches); the 0.5 minimum score still applies.
 
-GET /health returns {"status": "ok"} and each LLM provider's key state
-(keys available, cooling down, retired; last failure) without calling any
-model.
+GET /health returns {"status": "ok"}, the feature flags as {"flags":
+{"UNIT_GUARD": true, "DOB_AGE": false}} (FEATURE_FLAGS), and each LLM
+provider's key state (keys available, cooling down, retired; last failure)
+without calling any model.
 
 Logging: the provider pool's lines (every failed attempt, every answer, key
 cooldowns) and failures this module swallows go to the "yojanamitra" loggers,
-written in uvicorn's format once the server starts (see lifespan).
+written in uvicorn's format once the server starts (see lifespan). At start-up,
+one line names every feature flag and whether it is on ("flags: UNIT_GUARD=off
+DOB_AGE=on"): names and on/off only.
 
 Everything this module adds sits outside the frozen components
 (understand.py, retrieval.py, matcher.py, generate.py), which it only calls:
@@ -547,10 +550,29 @@ def configure_server_logging():
     providers_log.propagate = True
 
 
+# Every feature flag: its name and the function that reads it. Each is on only
+# when its environment variable is exactly "1", and is read on every request.
+FEATURE_FLAGS = {unit_guard.FLAG: unit_guard.enabled, dob.FLAG: dob.enabled}
+
+
+def flag_states():
+    """{flag name: True or False} for every feature flag, as requests read
+    them now. Names and booleans only: never a variable's value."""
+    return {name: enabled() for name, enabled in FEATURE_FLAGS.items()}
+
+
+def flags_line():
+    """'flags: UNIT_GUARD=on DOB_AGE=off', the start-up log line."""
+    return "flags: " + " ".join(f"{name}={'on' if on else 'off'}" for name, on in flag_states().items())
+
+
 @asynccontextmanager
 async def lifespan(app):
-    """Load the index, bge-m3 and the chunk texts once, before the first request."""
+    """Log which feature flags are on, then load the index, bge-m3 and the
+    chunk texts once, before the first request. The flags line comes first, so
+    it is in the log even if the warm-up fails."""
     configure_server_logging()
+    log.info(flags_line())
     default_retriever().search("government scheme for farmers", k=1, mode="hybrid")
     generate.scheme_chunks("pm-kisan")
     yield
@@ -563,9 +585,10 @@ app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=
 
 @app.get("/health")
 def health():
-    """Liveness, plus each provider's key state. Reads counters only; no model
-    or provider is called."""
-    return {"status": "ok", "providers": provider_status()}
+    """Liveness, which feature flags are on (true or false), and each
+    provider's key state. Reads counters and the flags only; no model or
+    provider is called."""
+    return {"status": "ok", "flags": flag_states(), "providers": provider_status()}
 
 
 @app.post("/match", response_model=MatchResponse)

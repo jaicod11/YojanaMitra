@@ -85,6 +85,8 @@ Since then:
 - **#23:** narrows #21 again: in a description, a birth cue counts only
   right next to its date. It also adds five Hindi and Telugu cues. Behind
   `DOB_AGE`, default off; it can change a status only when on.
+- **#24:** which feature flags are on, in a start-up log line and in
+  `GET /health`. Observability only; it cannot change a status.
 
 ## Summary
 
@@ -105,6 +107,7 @@ Since then:
 | 13 | Automated tests and CI | **No:** tests and CI only, with no application code changed | The suite itself; a SHA-256 manifest of `data/index`, `data/interim` and `data/gold`, unchanged; `git diff` shows no change under `backend/` or `scripts/` |
 | 14 | Unit guard (`app/unit_guard.py`) | **Only when on.** Drop-only, behind `UNIT_GUARD`, default off. When on, it can move a status to needs_checking, never to eligible or not_eligible | Corpus scan of all 220 cached understandings: 0 drops; a property test over 1,500 generated profiles; `/match` on 98 cached queries, flag off and on, identical apart from #15 |
 | 15 | `split_documents` keeps a number that belongs to a document name | **No:** display only | Corpus scan of 2,062 documents lists: 4 change, 0 lose an item; `/match` on 98 cached queries: 5 responses differ, in their documents lists only |
+| 24 | Which feature flags are on: one start-up log line (`flags: UNIT_GUARD=off DOB_AGE=on`) and `"flags": {"UNIT_GUARD": false, "DOB_AGE": true}` in `GET /health`; names and on/off only. conftest now clears every flag, not only `UNIT_GUARD` | **No: observability only.** Reads the flags the same way `/match` does; `/match` doesn't call it | 15 tests (the line for each combination, no other variable's value, logged before the warm-up; `/health` true/false, read per request; every module's `FLAG` registered); `/match` on 107 cached queries against baselines saved from `062c7a6` before the change, guard and `DOB_AGE` off and on: all identical |
 | 23 | Narrows #21 again: in a description a birth cue counts only right next to its date (at most three linking words such as on, the, of, is, को, का, తేదీ between; a comma, full stop or danda breaks it), so a cue elsewhere in the sentence no longer makes a date count; replies to the age question unchanged. Adds the cues జనన తేదీ, పుట్టిన తేదీ, పుట్టిన రోజు, जन्म तारीख, जन्म दिनांक | **Only when on.** Behind `DOB_AGE`, default off. When on, it mostly removes ages #22 would have read; the added cues read a few more | 24 more tests and a property test over 1,500 generated sentences (a date more than three words from every cue, or behind a comma or full stop, never gives an age from a description); the cache has no date with a cue; `/match` on 101 cached queries against baselines saved from `7ad4402` before the change, guard and `DOB_AGE` off and on: all identical |
 | 22 | Narrows #21: "birth" in a document's name (birth certificate, जन्म प्रमाण पत्र, జనన ధృవీకరణ పత్రం) is no cue; a date with an issue, registration, application, receipt, validity or expiry word next to it is skipped; of several dates in a sentence only the one at the cue counts. Adds the cues पैदा हुआ/हुई, जन्मा/जन्मी, జన్మించాను/జన్మించింది | **Only when on.** Behind `DOB_AGE`, default off. When on, it mostly removes ages #21 would have read, but it also reads a few #21 missed (the added cues, the date at a cue among several) | 47 more tests and a property test over 1,500 generated sentences (a date used only with an event word never gives an age); the 222 cached understandings hold 2 dates, neither cued nor next to an event word; `/match` on 101 cached queries against baselines saved from `02f5a28` before the change, guard and `DOB_AGE` off and on: all identical |
 | 21 | Date of birth → age (`app/dob.py`): an empty age is worked out from a date of birth with a birth cue in its sentence and no relative named there, or from a date replying to the age question; low confidence when the day/month order changes the age. Shown as "derived" | **Only when on.** Behind `DOB_AGE`, default off. When on, a filled age reaches the matcher: high confidence can turn unknown age checks into passes or fails; low confidence can't fail a condition | 93 tests (every format, leap day, birthdays, ambiguity, cues and relatives, `/match` precedence, flag off unchanged) and a property test; corpus scan of 121 cached v4.1 understandings: 2 with an empty age and a date, neither cued, so nothing filled; `/match` on 101 cached queries against baselines saved from `43ec4b6` before the change, guard off and on, `DOB_AGE` off and on: all identical |
@@ -1847,6 +1850,83 @@ against which code, and where the scored run's understand outputs came from.
 - **Not done:** no dev measurement: the evaluation scripts don't take the
   flag, and no gold row gives a date of birth. The test split must not be
   re-scored.
+
+## 24. Which feature flags are on: a start-up log line and `/health` (`main.py`)
+
+- **What** (2026-12-03; uncommitted at the time of writing):
+  - **`FEATURE_FLAGS`** in `main.py` lists every feature flag with the
+    function that reads it: `unit_guard.FLAG` → `unit_guard.enabled` and
+    `dob.FLAG` → `dob.enabled`.
+    - `flag_states()` gives `{name: True/False}`.
+    - `flags_line()` gives `flags: UNIT_GUARD=off DOB_AGE=on`.
+  - **Start-up:** `lifespan` logs `flags_line()` once, on the
+    "yojanamitra.api" logger in uvicorn's format. It runs right after the
+    logging is set up and before the warm-up, so the line is there even if
+    loading the index fails. `.env` is loaded when `main.py` is imported,
+    before `lifespan` runs.
+  - **`GET /health`** adds `"flags": flag_states()`, for example
+    `{"UNIT_GUARD": false, "DOB_AGE": true}`. It is read on each request,
+    as `/match` reads the flags.
+  - **Both show names and on/off only.** They never show a variable's raw
+    value, a key, another variable or anything a person typed. A flag is on
+    only when its value is exactly `"1"`, as each module reads it, so
+    `UNIT_GUARD=true` shows as off, because it is off.
+  - **`tests/conftest.py`** now clears every flag in `FEATURE_FLAGS` before
+    each test. Before, it cleared only `UNIT_GUARD`, although its comment
+    said "feature flags start off … whatever the shell has set", so a shell
+    `DOB_AGE=1` reached the tests.
+    - With the old conftest and `DOB_AGE=1` set, all 699 existing tests
+      still passed, so the leak was latent.
+    - Two of the new tests fail under the old conftest and pass under the
+      new one.
+- **Why:** before turning `DOB_AGE` on, the person running the server
+  should see at a glance which flags are on, and so should anyone checking
+  a deployed server.
+- **Evidence:**
+  - **Baselines** were saved before any change, from `062c7a6` (#23
+    committed), with no uncommitted changes under `backend/` or `scripts/`:
+    `UNIT_GUARD` off and on × `DOB_AGE` off and on. Each had 107 answered,
+    20 refused and 0 invariant breaks.
+  - **The cache has grown since #23.** `data/cache/understand.jsonl` was
+    last written at 12:36 on 2026-12-03, before this change began. It holds
+    127 understand-v4.1 entries, against 121 before.
+    - Per `scripts/check_dob.py`, 8 have an empty age and a date. 2 would be
+      filled (39, high confidence), 3 are skipped because a relative is
+      named, and 3 have no cue.
+    - So the `DOB_AGE`-on baselines differ from the off ones. Each
+      comparison below is against the baseline with the same flags.
+  - **`/match` unchanged** (`scripts/check_match_unchanged.py`):
+
+    | `UNIT_GUARD` | `DOB_AGE` | Compared | Identical | Unexpected | Invariant breaks |
+    |---|---|---|---|---|---|
+    | off | off | 107 | 107 | 0 | 0 of 1,070 |
+    | off | on | 107 | 107 | 0 | 0 of 1,070 |
+    | on | off | 107 | 107 | 0 | 0 of 1,070 |
+    | on | on | 107 | 107 | 0 | 0 of 1,070 |
+
+  - **Tests** (`tests/backend/test_flags.py`, 15). The lifespan runs with
+    the retriever and the chunk texts stubbed, and `/health` with
+    `provider_status` stubbed:
+    - every `FLAG = "..."` a module in `backend/app/` defines is listed in
+      `FEATURE_FLAGS`, and each test starts with all of them off;
+    - **the start-up line,** for each of the four combinations and for a
+      value that isn't exactly "1": one line, `INFO:` and then the flags.
+      Its whole text matches `flags:( NAME=on|off)+`. Neither a fake key,
+      another variable's value nor the raw flag value appears anywhere in
+      the output.
+    - **the line comes before the warm-up:** with a retriever that fails,
+      startup raises, and the line is already in the log;
+    - **`/health`:** `flags` for each combination, with booleans only and
+      no other variable's value. A flag changed between two requests shows
+      on the second.
+  - **Full suite:** 714 passed, 6 xfailed. The same with `UNIT_GUARD=1
+    DOB_AGE=1` set in the shell.
+- **Statuses:** **observability only; cannot change a status.**
+  `flag_states()` calls the same `enabled()` functions `/match` calls, which
+  only read the environment. `/match` doesn't call `flag_states()`, and
+  `/health` reads nothing `/match` writes.
+- **Not done:** `/health` is still public (PROJECT_STATUS §3.4 and M1). The
+  flags add two booleans to what it shows, and no secret.
 
 ## Known gaps
 
