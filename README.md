@@ -958,6 +958,7 @@ In progress:
 backend/app/        understand.py, retrieval.py, matcher.py, generate.py,
                     postprocess.py, main.py (the FastAPI app)
 frontend/           React + TypeScript UI
+frontend/public/    app icons: edit favicon.svg, then run python frontend/scripts/make_icons.py
 scripts/            PDF parsing, category labelling, constraint extraction,
                     chunking and index build, evaluation, data restore
 scripts/classifier/ the scheme category classifier

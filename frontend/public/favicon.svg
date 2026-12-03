@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>YojanaMitra</title>
+  <rect width="64" height="64" rx="14" fill="#e8ab3e"/>
+  <g fill="none" stroke="#001c13" stroke-width="8" stroke-linejoin="round">
+    <path d="M12 16H52"/>
+    <path d="M44 16V52"/>
+    <path d="M24 20V25C24 25 13.5 25 14.5 32.5C15.5 40 27 42.5 44 38" stroke-linecap="round"/>
+  </g>
+</svg>
