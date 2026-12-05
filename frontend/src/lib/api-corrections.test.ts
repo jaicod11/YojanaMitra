@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchMatches, matchRequestBody, toMatchResponse } from "@/lib/api";
+import { fetchMatches, matchRequestBody, resetServerReady, toMatchResponse } from "@/lib/api";
 import { parseDraft } from "@/lib/profile-fields";
 
 // The parts of api.ts that corrections added: the two new profile fields
@@ -105,21 +105,28 @@ describe("fetchMatches sends the corrections", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    resetServerReady();
   });
 
   it("POSTs them in the JSON body with the original query and language", async () => {
     vi.stubEnv("VITE_API_BASE_URL", "http://api.test/");
     vi.stubEnv("VITE_USE_MOCK", "false");
+    // GET /health first (the server is up), then POST /match.
     const fetchSpy = vi.fn(
-      async (_url: string, _init?: RequestInit) =>
-        new Response(JSON.stringify(payload([])), { status: 200 }),
+      async (url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify(url.endsWith("/health") ? { status: "ok" } : payload([])), {
+          status: 200,
+        }),
     );
     vi.stubGlobal("fetch", fetchSpy);
 
     await fetchMatches("I am a farmer", "English", undefined, { state: "Telangana", age: null });
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchSpy.mock.calls[0] ?? [];
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual([
+      "http://api.test/health",
+      "http://api.test/match",
+    ]);
+    const [url, init] = fetchSpy.mock.calls[1] ?? [];
     expect(url).toBe("http://api.test/match");
     expect(JSON.parse(String(init?.body))).toEqual({
       query: "I am a farmer",

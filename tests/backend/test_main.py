@@ -334,11 +334,16 @@ def test_the_unit_guard_works_on_a_copy_of_the_cached_understanding(fake_llm, re
     assert main.understand(HECTARE_TEXT, "en")["profile"]["land_acres"] == 2      # cached, untouched
 
 
-def test_an_unknown_language_falls_back_to_english(fake_llm, retriever):
-    retriever("fx-farmer-support")
-    fake_llm.answer(UNDERSTOOD, EXPLAINED)
-    match_schemes(MatchRequest(query=TEXT, language="xx"))
-    assert "The person wrote in English:" in fake_llm.prompts[0]
+@pytest.mark.parametrize("language", ["xx", "EN", "", "english"])
+def test_an_unknown_language_is_refused_not_run_in_english(language):
+    # It used to run in English; now it is a 422 (test_limits.py checks the HTTP side).
+    with pytest.raises(ValueError, match="language must be one of"):
+        MatchRequest(query=TEXT, language=language)
+
+
+@pytest.mark.parametrize("language", main.LANGUAGES)
+def test_every_listed_language_is_accepted(language):
+    assert MatchRequest(query=TEXT, language=language).language == language
 
 
 @pytest.mark.parametrize("fields", [{"query": ""}, {"query": "x" * 2001}, {"query": "ok", "clarification": "x" * 2001}])

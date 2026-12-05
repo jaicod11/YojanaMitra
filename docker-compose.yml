@@ -1,0 +1,92 @@
+# YojanaMitra with docker compose. The backend always; then one profile:
+#
+#   On the VM (DEPLOY.md):   docker compose --profile vm up -d
+#       the backend behind Caddy, which gets the HTTPS certificate for
+#       YM_HOST and is the only thing listening publicly (80 and 443).
+#   On this machine:         docker compose --profile local up
+#       the backend plus the frontend's dev server on http://localhost:8080.
+#
+# Both need deploy/backend.env (copy deploy/backend.env.example; it holds the
+# keys and is git-ignored) and the data archive in YM_ARCHIVE_DIR (default
+# deploy/archive/, also git-ignored; scripts/make_data_archive.py builds it).
+#
+# Compose reads YM_HOST, YM_TAG and YM_ARCHIVE_DIR from the shell or from a
+# .env file next to this one. On the VM that file holds only those (DEPLOY.md);
+# the keys are never in it.
+
+name: yojanamitra
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: yojanamitra-backend:${YM_TAG:-latest}
+    restart: unless-stopped
+    env_file:
+      - path: deploy/backend.env
+        required: true
+    environment:
+      ARCHIVE_DIR: /archive
+      # Caddy's fixed address below: X-Forwarded-For is read from it only.
+      TRUSTED_PROXY_IPS: 172.30.0.10
+    volumes:
+      - ${YM_ARCHIVE_DIR:-./deploy/archive}:/archive:ro
+      - cache:/app/data/cache
+    ports:
+      # This machine only (for the smoke test and SSH tunnels). The public
+      # way in is Caddy.
+      - "127.0.0.1:8000:8000"
+    networks:
+      ym:
+        ipv4_address: 172.30.0.20
+    stop_grace_period: 30s
+
+  caddy:
+    profiles: ["vm"]
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      YM_HOST: ${YM_HOST:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      ym:
+        ipv4_address: 172.30.0.10
+
+  frontend:
+    profiles: ["local"]
+    image: oven/bun:1
+    working_dir: /app
+    command: sh -c "bun install --frozen-lockfile && bun run dev --host 0.0.0.0 --port 8080"
+    environment:
+      # Read by the browser, which reaches the backend on this machine's port.
+      VITE_API_BASE_URL: http://localhost:8000
+      VITE_REQUEST_TIMEOUT_MS: "120000"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    networks:
+      - ym
+
+networks:
+  ym:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  cache:
+  caddy_data:
+  caddy_config:
+  frontend_node_modules:

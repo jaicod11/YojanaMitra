@@ -8,15 +8,18 @@ plain words, not literal or bureaucratic ones. "Scheme" is always योजन�
 
 - **Where they live:** the UI's strings are in
   [frontend/src/lib/i18n.ts](../frontend/src/lib/i18n.ts). The notice is in
-  `NOTICE` in [backend/app/main.py](../backend/app/main.py). The income
+  `NOTICE` in [backend/app/main.py](../backend/app/main.py), and the
+  limits' messages in `MESSAGES` in
+  [backend/app/limits.py](../backend/app/limits.py). The income
   question's three rows (`income.*`) come from
   [frontend/src/lib/income-basis.json](../frontend/src/lib/income-basis.json),
   which was written in CHANGES_SINCE_FREEZE #18; only their labels are here.
   The words those buttons send are in the same file and are not shown.
 - **Kept in step:** `src/lib/i18n.test.ts` fails if a UI key is missing here
   or its text here differs from the code. `tests/backend/test_main.py` does
-  the same for the notice. A changed string therefore needs its row here
-  changed too; set "reviewed?" back to `no` when the meaning changes.
+  the same for the notice, and `tests/backend/test_limits.py` for the
+  limits. A changed string therefore needs its row here changed too; set
+  "reviewed?" back to `no` when the meaning changes.
 - **Placeholders** such as `{n}`, `{label}` and `{language}` are filled in by
   the app. Numbers are shown in the Indian style with Latin digits
   (1,50,000) in all three languages.
@@ -89,6 +92,7 @@ plain words, not literal or bureaucratic ones. "Scheme" is always योजन�
 | `loading.heading` | Understanding your situation... | आपकी स्थिति समझ रहे हैं... | మీ పరిస్థితిని అర్థం చేసుకుంటున్నాం... | no |
 | `loading.body` | We’re checking your details against relevant schemes. | हम आपकी जानकारी को संबंधित योजनाओं से मिला रहे हैं। | మీ వివరాలను సంబంధిత పథకాలతో సరిపోలుస్తున్నాం. | no |
 | `loading.slow` | Still checking — this can take up to a minute. | अभी जाँच चल रही है — इसमें एक मिनट तक लग सकता है। | ఇంకా తనిఖీ చేస్తున్నాం — దీనికి ఒక నిమిషం వరకు పట్టవచ్చు. | no |
+| `loading.startingUp` | The server is starting up. The first search after a restart can take a minute or two longer. | सर्वर शुरू हो रहा है। दोबारा शुरू होने के बाद पहली खोज में एक-दो मिनट ज़्यादा लग सकते हैं। | సర్వర్ ప్రారంభమవుతోంది. మళ్లీ ప్రారంభమైన తర్వాత మొదటి శోధనకు ఒకటి రెండు నిమిషాలు ఎక్కువ పట్టవచ్చు. | no |
 
 ## Errors and the app shell
 
@@ -104,6 +108,14 @@ plain words, not literal or bureaucratic ones. "Scheme" is always योजन�
 | `error.response.body` | The server sent a response we couldn't read. | सर्वर से आया जवाब हम पढ़ नहीं पाए। | సర్వర్ పంపిన జవాబును మేము చదవలేకపోయాం. | no |
 | `error.config.title` | The app isn’t connected to a server | ऐप किसी सर्वर से जुड़ा नहीं है | యాప్ ఏ సర్వర్‌కూ కనెక్ట్ కాలేదు | no |
 | `error.config.body` | This app is not connected to a server: VITE_API_BASE_URL is not set. | यह ऐप किसी सर्वर से जुड़ा नहीं है: VITE_API_BASE_URL सेट नहीं है। | ఈ యాప్ ఏ సర్వర్‌కూ కనెక్ట్ కాలేదు: VITE_API_BASE_URL సెట్ చేయలేదు. | no |
+| `error.busy.title` | The server is busy | सर्वर अभी व्यस्त है | సర్వర్ బిజీగా ఉంది | no |
+| `error.busy.body` | Other searches are running right now. Please try again in a minute. | अभी दूसरी खोजें चल रही हैं। कृपया एक मिनट बाद फिर कोशिश करें। | ఇప్పుడు వేరే శోధనలు జరుగుతున్నాయి. దయచేసి ఒక నిమిషం తర్వాత మళ్లీ ప్రయత్నించండి. | no |
+| `error.rateMinute.title` | Too many searches | बहुत ज़्यादा खोजें | చాలా ఎక్కువ శోధనలు | no |
+| `error.rateMinute.body` | Several searches came from your connection in the last minute. Please wait a minute and try again. | पिछले एक मिनट में आपके कनेक्शन से कई खोजें हुईं। कृपया एक मिनट रुककर फिर कोशिश करें। | గత నిమిషంలో మీ కనెక్షన్ నుంచి చాలా శోధనలు వచ్చాయి. దయచేసి ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి. | no |
+| `error.rateDay.title` | Today’s limit is reached | आज की सीमा पूरी हो गई | ఈ రోజు పరిమితి పూర్తయింది | no |
+| `error.rateDay.body` | Your connection has reached today’s limit of searches. Please try again tomorrow. | आपके कनेक्शन से आज की खोजों की सीमा पूरी हो गई है। कृपया कल फिर कोशिश करें। | మీ కనెక్షన్ నుంచి ఈ రోజు శోధనల పరిమితి పూర్తయింది. దయచేసి రేపు మళ్లీ ప్రయత్నించండి. | no |
+| `error.dailyCap.title` | Today’s new searches are used up | आज की नई खोजें पूरी हो गईं | ఈ రోజు కొత్త శోధనలు అయిపోయాయి | no |
+| `error.dailyCap.body` | This free service can answer only a limited number of new searches each day, and today’s are used up. Please try again tomorrow. | यह मुफ़्त सेवा हर दिन सीमित नई खोजों का ही जवाब दे सकती है, और आज की खोजें पूरी हो गई हैं। कृपया कल फिर कोशिश करें। | ఈ ఉచిత సేవ రోజుకు పరిమిత సంఖ్యలో కొత్త శోధనలకే జవాబు ఇవ్వగలదు, ఈ రోజువి అయిపోయాయి. దయచేసి రేపు మళ్లీ ప్రయత్నించండి. | no |
 | `error.serverSaid` | The server said: | सर्वर का संदेश: | సర్వర్ సందేశం: | no |
 | `error.code` | Error code {status} | एरर कोड {status} | ఎర్రర్ కోడ్ {status} | no |
 | `error.staleResults` | The results below are from before your latest change. | नीचे दिए नतीजे आपके पिछले बदलाव से पहले के हैं। | కింద ఉన్న ఫలితాలు మీ చివరి మార్పుకు ముందువి. | no |
@@ -295,3 +307,18 @@ Bengali get the English text.
 | key | English | Hindi | Telugu | reviewed? |
 |---|---|---|---|---|
 | `backend.notice` | We couldn't find a scheme called {name}. Here are schemes that may fit your situation. | {name} नाम की कोई योजना हमें नहीं मिली। नीचे कुछ योजनाएँ दी गई हैं जो आपकी स्थिति में काम आ सकती हैं। | {name} అనే పథకం మాకు దొరకలేదు. మీ పరిస్థితికి సరిపోయే కొన్ని పథకాలు కింద ఇచ్చాం. | no |
+
+## Backend: the limits (`backend/app/limits.py`, `MESSAGES`)
+
+The "detail" of a refused /match (busy, too many searches from one
+connection in a minute or a day, the whole service's daily cap). The page
+shows its own `error.busy.*`, `error.rateMinute.*`, `error.rateDay.*` and
+`error.dailyCap.*` strings instead; these are for any other client. Tamil
+and Bengali get the English text.
+
+| key | English | Hindi | Telugu | reviewed? |
+|---|---|---|---|---|
+| `backend.limits.busy` | The server is busy with other searches. Please try again in a minute. | सर्वर अभी दूसरी खोजों में व्यस्त है। कृपया एक मिनट बाद फिर कोशिश करें। | సర్వర్ ఇప్పుడు వేరే శోధనలతో బిజీగా ఉంది. దయచేసి ఒక నిమిషం తర్వాత మళ్లీ ప్రయత్నించండి. | no |
+| `backend.limits.minute` | Too many searches from your connection in the last minute. Please wait a minute and try again. | पिछले एक मिनट में आपके कनेक्शन से बहुत ज़्यादा खोजें हुईं। कृपया एक मिनट रुककर फिर कोशिश करें। | గత నిమిషంలో మీ కనెక్షన్ నుంచి చాలా ఎక్కువ శోధనలు వచ్చాయి. దయచేసి ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి. | no |
+| `backend.limits.day` | You have reached today's limit of searches from your connection. Please try again tomorrow. | आपके कनेक्शन से आज की खोजों की सीमा पूरी हो गई है। कृपया कल फिर कोशिश करें। | మీ కనెక్షన్ నుంచి ఈ రోజు శోధనల పరిమితి పూర్తయింది. దయచేసి రేపు మళ్లీ ప్రయత్నించండి. | no |
+| `backend.limits.cap` | Today's new searches are used up on this free service. Please try again tomorrow. | इस मुफ़्त सेवा पर आज की नई खोजें पूरी हो गई हैं। कृपया कल फिर कोशिश करें। | ఈ ఉచిత సేవలో ఈ రోజు కొత్త శోధనలు అయిపోయాయి. దయచేసి రేపు మళ్లీ ప్రయత్నించండి. | no |

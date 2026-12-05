@@ -16,11 +16,24 @@ pick was already asked, the next field is picked from a copy of the matches
 with the asked fields taken out of each scheme's blocking_fields (see
 unasked_matches); the 0.5 minimum score still applies.
 
-GET /health returns {"status": "ok"}, the feature flags as {"flags":
+GET /health returns {"status": "ok"}. Only a request whose X-Health-Token
+header matches HEALTH_TOKEN also gets the feature flags, as {"flags":
 {"UNIT_GUARD": true, "DOB_AGE": false, "FACT_PAIRING": false}}
-(FEATURE_FLAGS), and each LLM
-provider's key state (keys available, cooling down, retired; last failure)
-without calling any model.
+(FEATURE_FLAGS), and each LLM provider's key state (keys available, cooling
+down, retired; last failure), without calling any model.
+
+Limits for a public URL (app/limits.py; every number from the environment):
+POST /match runs at most MAX_CONCURRENT_MATCH pipelines at once (503 "busy"
+beyond), takes RATE_LIMIT_PER_MINUTE and RATE_LIMIT_PER_DAY requests per
+client IP (429), and lets at most GLOBAL_DAILY_CAP requests a UTC day make
+LLM calls (429; an answer entirely from the caches never counts). Each
+refusal is {"detail": message in the request's language, "reason": "busy" |
+"minute" | "day" | "cap"} with a Retry-After header. The client IP is the
+connection's, or X-Forwarded-For's last entry when the connection comes from
+a proxy in TRUSTED_PROXY_IPS. A request under the limits gets exactly the
+response it got before: the limits sit in match_endpoint, around
+match_schemes, and read nothing the pipeline returns. An unknown language is
+a 422 (it used to run in English).
 
 Logging: the provider pool's lines (every failed attempt, every answer, key
 cooldowns) and failures this module swallows go to the "yojanamitra" loggers,
@@ -115,8 +128,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from uvicorn.logging import DefaultFormatter
 
@@ -125,6 +139,7 @@ from app import corrections as corrections_module
 from app import dob
 from app import fact_pairing
 from app import generate
+from app import limits
 from app import matcher as matcher_module
 from app import unit_guard
 from app.understand import _norm as normalise_span
@@ -132,6 +147,7 @@ from app.generate import explain
 from app.postprocess import caveats_for, collect, finalize, is_grounded
 from app.matcher import match, select_clarifying_field
 from app.retrieval import default_retriever
+from app import understand as understand_module
 from app.understand import PROFILE_KEYS, UnderstandError, phrase_question, provider_status, understand
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -149,10 +165,36 @@ load_dotenv(ROOT / ".env")
 # frontend's origin, e.g.
 #   ALLOWED_ORIGINS=http://localhost:8080,https://<deployed-frontend-domain>   # <-- fill in at deploy time
 DEFAULT_ORIGINS = "http://localhost:8080"
-ALLOWED_ORIGINS = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", DEFAULT_ORIGINS).split(",")
-                   if o.strip()]
-if any("*" in o for o in ALLOWED_ORIGINS):
-    raise ValueError("ALLOWED_ORIGINS must list exact origins; wildcards are not allowed")
+
+
+def allowed_origins(raw):
+    """The exact origins in an ALLOWED_ORIGINS value. Unset or blank means
+    DEFAULT_ORIGINS, as for every other setting (deploy/backend.env lists
+    each variable with no value)."""
+    origins = [o.strip().rstrip("/") for o in (raw or "").split(",") if o.strip()] or [DEFAULT_ORIGINS]
+    if any("*" in o for o in origins):
+        raise ValueError("ALLOWED_ORIGINS must list exact origins; wildcards are not allowed")
+    return origins
+
+
+ALLOWED_ORIGINS = allowed_origins(os.getenv("ALLOWED_ORIGINS"))
+
+# The limits for a public URL (app/limits.py), read once at start-up from the
+# environment (or .env); blank or unset means the default.
+LIMITS = limits.Guard(limits.Settings.from_env())
+
+
+def install_call_gate(module=understand_module):
+    """Every LLM call in the app goes through understand._generate
+    (understand, explain and phrase_question look it up when they call it).
+    Wrapped at run time, so the global daily cap counts a /match request at
+    its first LLM call; understand.py itself is unchanged. Outside
+    match_endpoint the wrapper passes every call straight through. Installing
+    twice wraps once."""
+    module._generate = limits.call_gate(module._generate)
+
+
+install_call_gate()
 
 # matcher.py adds this fixed sentence to unverified_conditions when a scheme
 # requires a dependent. It is not scheme text, so it is reported as a flag
@@ -512,6 +554,14 @@ class MatchRequest(BaseModel):
     # a 422.
     corrections: dict[str, Any] | None = None
 
+    @field_validator("language")
+    @classmethod
+    def _known_language(cls, value):
+        # A 422, rather than quietly running in English as it used to.
+        if value not in LANGUAGES:
+            raise ValueError(f"language must be one of: {', '.join(LANGUAGES)}")
+        return value
+
     @field_validator("corrections")
     @classmethod
     def _valid_corrections(cls, value):
@@ -650,21 +700,28 @@ async def lifespan(app):
     it is in the log even if the warm-up fails."""
     configure_server_logging()
     log.info(flags_line())
+    log.info(LIMITS.settings.describe())
     default_retriever().search("government scheme for farmers", k=1, mode="hybrid")
     generate.scheme_chunks("pm-kisan")
     yield
 
 
 app = FastAPI(title="YojanaMitra API", version="1.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["POST", "OPTIONS"],
+# GET is for /health, which the page asks before its first search (is the
+# server up yet?).
+app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_methods=["GET", "POST", "OPTIONS"],
                    allow_headers=["Content-Type"], allow_credentials=False)
 
 
 @app.get("/health")
-def health():
-    """Liveness, which feature flags are on (true or false), and each
-    provider's key state. Reads counters and the flags only; no model or
-    provider is called."""
+def health(x_health_token: str | None = Header(default=None)):
+    """Liveness: {"status": "ok"} once the server is up (uvicorn takes no
+    request until the lifespan's warm-up is done). With an X-Health-Token
+    header matching HEALTH_TOKEN, also which feature flags are on (true or
+    false) and each provider's key state. Reads counters and the flags only;
+    no model or provider is called."""
+    if not limits.health_token_ok(x_health_token, LIMITS.settings.health_token):
+        return {"status": "ok"}
     return {"status": "ok", "flags": flag_states(), "providers": provider_status()}
 
 
@@ -673,12 +730,14 @@ def health():
 # ---------------------------------------------------------------------------
 
 # How long a repeat waits for the identical request already running. The
-# frontend gives up after 90 s, and "Try again" then sends the same request
-# while the server is still working on the first: the repeat waits, and
-# answers from the caches the first wrote, with no LLM call of its own.
-# Longer than the frontend's timeout, so that case never runs twice; bounded,
-# so a stuck run can't hold a repeat for ever (it then runs on its own).
-SINGLE_FLIGHT_WAIT_S = 120
+# frontend gives up after VITE_REQUEST_TIMEOUT_MS (default 120 s), and "Try
+# again" then sends the same request while the server is still working on the
+# first: the repeat waits, and answers from the caches the first wrote, with
+# no LLM call of its own. At least the frontend's timeout, so that case never
+# runs twice; bounded, so a stuck run can't hold a repeat for ever (it then
+# runs on its own). SINGLE_FLIGHT_WAIT_S in the environment, in seconds;
+# keep it at least VITE_REQUEST_TIMEOUT_MS / 1000.
+SINGLE_FLIGHT_WAIT_S = limits.env_int("SINGLE_FLIGHT_WAIT_S", 120, 1)
 _IN_FLIGHT = {}                                      # request_key -> threading.Event, set when that run ends
 _IN_FLIGHT_LOCK = threading.Lock()
 
@@ -698,11 +757,30 @@ def _wait_for_first(done):
     return done.wait(SINGLE_FLIGHT_WAIT_S)
 
 
-@app.post("/match", response_model=MatchResponse)
+@app.post("/match", response_model=MatchResponse,
+          responses={429: {"description": "over a per-client limit or today's cap"},
+                     503: {"description": "busy: MAX_CONCURRENT_MATCH requests are running"}})
+def match_endpoint(body: MatchRequest, http: Request):
+    """POST /match: match_schemes under the limits (app/limits.py). Refused
+    with 429 or 503, {"detail", "reason"} and Retry-After; otherwise the
+    response match_schemes gives, unchanged. A request waiting for an
+    identical one (single flight) holds one of the MAX_CONCURRENT_MATCH
+    places while it waits."""
+    peer = http.client.host if http.client else None
+    client = LIMITS.client(peer, http.headers.get("x-forwarded-for"))
+    try:
+        return LIMITS.run(client, body.language, lambda: match_schemes(body))
+    except limits.Refused as refused:
+        log.info("/match refused: %s", refused.reason)       # the reason only: no address, no text
+        return JSONResponse(refused.body(), status_code=refused.status,
+                            headers={"Retry-After": str(refused.retry_after)})
+
+
 def match_schemes(request: MatchRequest):
-    """POST /match. The first of several identical requests runs the
-    pipeline (run_match); each repeat that arrives while it runs waits for it
-    to end, however it ends, and then runs run_match itself, which now finds
+    """The handler behind POST /match (match_endpoint adds the limits). The
+    first of several identical requests runs the pipeline (run_match); each
+    repeat that arrives while it runs waits for it to end, however it ends,
+    and then runs run_match itself, which now finds
     understand()'s, explain()'s and the question's answers in their caches.
     Requests that differ in anything request_key covers never wait for each
     other. Nothing here can change a response: the repeat computes its own,

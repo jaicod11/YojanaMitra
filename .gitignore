@@ -14,3 +14,6 @@ frontend/.env.local
 frontend/dist/
 
 PROJECT_STATUS.md
+# deployment: the keys and the data archive never go into git
+deploy/backend.env
+deploy/archive/

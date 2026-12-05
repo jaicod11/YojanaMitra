@@ -94,6 +94,8 @@ const en = {
   "loading.heading": "Understanding your situation...",
   "loading.body": "We’re checking your details against relevant schemes.",
   "loading.slow": "Still checking — this can take up to a minute.",
+  "loading.startingUp":
+    "The server is starting up. The first search after a restart can take a minute or two longer.",
 
   // Errors, one title and one message per kind (api.ts ApiErrorKind)
   "error.network.title": "We can’t reach the server",
@@ -108,6 +110,17 @@ const en = {
   "error.response.body": "The server sent a response we couldn't read.",
   "error.config.title": "The app isn’t connected to a server",
   "error.config.body": "This app is not connected to a server: VITE_API_BASE_URL is not set.",
+  "error.busy.title": "The server is busy",
+  "error.busy.body": "Other searches are running right now. Please try again in a minute.",
+  "error.rateMinute.title": "Too many searches",
+  "error.rateMinute.body":
+    "Several searches came from your connection in the last minute. Please wait a minute and try again.",
+  "error.rateDay.title": "Today’s limit is reached",
+  "error.rateDay.body":
+    "Your connection has reached today’s limit of searches. Please try again tomorrow.",
+  "error.dailyCap.title": "Today’s new searches are used up",
+  "error.dailyCap.body":
+    "This free service can answer only a limited number of new searches each day, and today’s are used up. Please try again tomorrow.",
   "error.serverSaid": "The server said:",
   "error.code": "Error code {status}",
   "error.staleResults": "The results below are from before your latest change.",
@@ -335,6 +348,8 @@ const hi: Translation = {
   "loading.heading": "आपकी स्थिति समझ रहे हैं...",
   "loading.body": "हम आपकी जानकारी को संबंधित योजनाओं से मिला रहे हैं।",
   "loading.slow": "अभी जाँच चल रही है — इसमें एक मिनट तक लग सकता है।",
+  "loading.startingUp":
+    "सर्वर शुरू हो रहा है। दोबारा शुरू होने के बाद पहली खोज में एक-दो मिनट ज़्यादा लग सकते हैं।",
 
   "error.network.title": "सर्वर से संपर्क नहीं हो पा रहा",
   "error.network.body":
@@ -348,6 +363,17 @@ const hi: Translation = {
   "error.response.body": "सर्वर से आया जवाब हम पढ़ नहीं पाए।",
   "error.config.title": "ऐप किसी सर्वर से जुड़ा नहीं है",
   "error.config.body": "यह ऐप किसी सर्वर से जुड़ा नहीं है: VITE_API_BASE_URL सेट नहीं है।",
+  "error.busy.title": "सर्वर अभी व्यस्त है",
+  "error.busy.body": "अभी दूसरी खोजें चल रही हैं। कृपया एक मिनट बाद फिर कोशिश करें।",
+  "error.rateMinute.title": "बहुत ज़्यादा खोजें",
+  "error.rateMinute.body":
+    "पिछले एक मिनट में आपके कनेक्शन से कई खोजें हुईं। कृपया एक मिनट रुककर फिर कोशिश करें।",
+  "error.rateDay.title": "आज की सीमा पूरी हो गई",
+  "error.rateDay.body":
+    "आपके कनेक्शन से आज की खोजों की सीमा पूरी हो गई है। कृपया कल फिर कोशिश करें।",
+  "error.dailyCap.title": "आज की नई खोजें पूरी हो गईं",
+  "error.dailyCap.body":
+    "यह मुफ़्त सेवा हर दिन सीमित नई खोजों का ही जवाब दे सकती है, और आज की खोजें पूरी हो गई हैं। कृपया कल फिर कोशिश करें।",
   "error.serverSaid": "सर्वर का संदेश:",
   "error.code": "एरर कोड {status}",
   "error.staleResults": "नीचे दिए नतीजे आपके पिछले बदलाव से पहले के हैं।",
@@ -563,6 +589,8 @@ const te: Translation = {
   "loading.heading": "మీ పరిస్థితిని అర్థం చేసుకుంటున్నాం...",
   "loading.body": "మీ వివరాలను సంబంధిత పథకాలతో సరిపోలుస్తున్నాం.",
   "loading.slow": "ఇంకా తనిఖీ చేస్తున్నాం — దీనికి ఒక నిమిషం వరకు పట్టవచ్చు.",
+  "loading.startingUp":
+    "సర్వర్ ప్రారంభమవుతోంది. మళ్లీ ప్రారంభమైన తర్వాత మొదటి శోధనకు ఒకటి రెండు నిమిషాలు ఎక్కువ పట్టవచ్చు.",
 
   "error.network.title": "సర్వర్‌ను చేరుకోలేకపోతున్నాం",
   "error.network.body":
@@ -576,6 +604,18 @@ const te: Translation = {
   "error.response.body": "సర్వర్ పంపిన జవాబును మేము చదవలేకపోయాం.",
   "error.config.title": "యాప్ ఏ సర్వర్‌కూ కనెక్ట్ కాలేదు",
   "error.config.body": "ఈ యాప్ ఏ సర్వర్‌కూ కనెక్ట్ కాలేదు: VITE_API_BASE_URL సెట్ చేయలేదు.",
+  "error.busy.title": "సర్వర్ బిజీగా ఉంది",
+  "error.busy.body":
+    "ఇప్పుడు వేరే శోధనలు జరుగుతున్నాయి. దయచేసి ఒక నిమిషం తర్వాత మళ్లీ ప్రయత్నించండి.",
+  "error.rateMinute.title": "చాలా ఎక్కువ శోధనలు",
+  "error.rateMinute.body":
+    "గత నిమిషంలో మీ కనెక్షన్ నుంచి చాలా శోధనలు వచ్చాయి. దయచేసి ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి.",
+  "error.rateDay.title": "ఈ రోజు పరిమితి పూర్తయింది",
+  "error.rateDay.body":
+    "మీ కనెక్షన్ నుంచి ఈ రోజు శోధనల పరిమితి పూర్తయింది. దయచేసి రేపు మళ్లీ ప్రయత్నించండి.",
+  "error.dailyCap.title": "ఈ రోజు కొత్త శోధనలు అయిపోయాయి",
+  "error.dailyCap.body":
+    "ఈ ఉచిత సేవ రోజుకు పరిమిత సంఖ్యలో కొత్త శోధనలకే జవాబు ఇవ్వగలదు, ఈ రోజువి అయిపోయాయి. దయచేసి రేపు మళ్లీ ప్రయత్నించండి.",
   "error.serverSaid": "సర్వర్ సందేశం:",
   "error.code": "ఎర్రర్ కోడ్ {status}",
   "error.staleResults": "కింద ఉన్న ఫలితాలు మీ చివరి మార్పుకు ముందువి.",

@@ -1,0 +1,31 @@
+# Caddy in front of the API on the VM (docker-compose.yml, profile "vm").
+#
+# YM_HOST is the server's name: <your IP with dashes>.sslip.io, which
+# resolves to that IP with no domain to buy (129-146-12-34.sslip.io ->
+# 129.146.12.34). Caddy gets and renews its certificate by itself, on ports
+# 80 and 443. With your own domain later, point an A record at the VM and set
+# YM_HOST to it; nothing else changes (DEPLOY.md, "Your own domain").
+#
+# - X-Forwarded-For: the client is not a trusted proxy to Caddy, so Caddy
+#   sends the client's own address, not whatever header it sent. The API
+#   reads the header only from this container (TRUSTED_PROXY_IPS).
+# - No access log (no `log` directive): addresses and paths are not kept.
+# - Bodies over 64 KB are refused here; /match's own limit is 2000
+#   characters a field.
+
+{$YM_HOST} {
+	request_body {
+		max_size 64KB
+	}
+
+	reverse_proxy backend:8000
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	encode zstd gzip
+}

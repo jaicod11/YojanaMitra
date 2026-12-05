@@ -15,9 +15,29 @@ import {
   type Status,
 } from "@/lib/scheme-matches";
 
+/** The default for VITE_REQUEST_TIMEOUT_MS. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+
+/** VITE_REQUEST_TIMEOUT_MS read as milliseconds: a whole number of at least
+ * 1000, or else the default. */
+export function requestTimeoutMs(raw: string | undefined): number {
+  const value = Number((raw ?? "").trim());
+  return Number.isInteger(value) && value >= 1000 ? value : DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
 /** Longest a /match request may take before it is abandoned. The first
- * request for a new description makes several model calls on the server. */
-export const REQUEST_TIMEOUT_MS = 90_000;
+ * request for a new description makes several model calls on the server.
+ * Set at build time with VITE_REQUEST_TIMEOUT_MS (default 120000). The
+ * server's SINGLE_FLIGHT_WAIT_S should be at least this, in seconds, so a
+ * "Try again" after a timeout waits for the first run instead of making a
+ * second. Also the longest the page waits for a server that is starting up
+ * (see waitForServer). */
+export const REQUEST_TIMEOUT_MS = requestTimeoutMs(import.meta.env.VITE_REQUEST_TIMEOUT_MS);
+
+/** While the server is starting up, /health is asked this often, and each
+ * time given this long to answer. */
+export const HEALTH_POLL_MS = 5_000;
+export const HEALTH_TIMEOUT_MS = 5_000;
 
 // ---------------------------------------------------------------------------
 // The API's response as it arrives (backend/app/main.py, MatchResponse)
@@ -74,7 +94,17 @@ export type ApiMatchResponse = {
 // Errors
 // ---------------------------------------------------------------------------
 
-export type ApiErrorKind = "network" | "timeout" | "http" | "response" | "config";
+export type ApiErrorKind =
+  | "network"
+  | "timeout"
+  | "http"
+  | "response"
+  | "config"
+  // The server's limits for a public URL (backend/app/limits.py):
+  | "busy" // 503: as many searches as it runs at once are running
+  | "rateMinute" // 429: too many searches from this connection in a minute
+  | "rateDay" // 429: this connection's searches for today are used up
+  | "dailyCap"; // 429: the whole service's new searches for today are used up
 
 /** A failed /match call. kind says what failed, so the UI can say so in the
  * person's language (i18n.ts, `error.<kind>.*`); message is the English
@@ -97,6 +127,114 @@ export class ApiError extends Error {
     this.kind = kind;
     this.status = status;
     this.detail = detail;
+  }
+}
+
+/** A limit refusal's "reason" (backend/app/limits.py) and the kind the UI
+ * explains it with. A Map, so a reason such as "constructor" is never found. */
+const LIMIT_KINDS = new Map<string, ApiErrorKind>([
+  ["busy", "busy"],
+  ["minute", "rateMinute"],
+  ["day", "rateDay"],
+  ["cap", "dailyCap"],
+]);
+
+const LIMIT_MESSAGES: Partial<Record<ApiErrorKind, string>> = {
+  busy: "The server is busy with other searches. Please try again in a minute.",
+  rateMinute: "Too many searches from this connection in the last minute. Please wait a minute.",
+  rateDay: "This connection has reached today's limit of searches. Please try again tomorrow.",
+  dailyCap: "Today's new searches are used up on this free service. Please try again tomorrow.",
+};
+
+/** The kind for a 429 or 503 the server's limits sent ({"detail", "reason"}),
+ * or null for any other error (a proxy's 503 has no reason). */
+export function limitKind(status: number, text: string): ApiErrorKind | null {
+  if (status !== 429 && status !== 503) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const reason = isRecord(parsed) ? parsed["reason"] : null;
+    return typeof reason === "string" ? (LIMIT_KINDS.get(reason) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Is the server up?
+// ---------------------------------------------------------------------------
+
+/** Whether /health has answered (or a /match has) since the page loaded, or
+ * since a request last failed to reach the server. */
+let serverReady = false;
+
+/** For tests: forget that the server has answered. */
+export function resetServerReady(): void {
+  serverReady = false;
+}
+
+/** True while waitForServer is waiting for a server that hasn't answered
+ * /health yet; the page reads it with useSyncExternalStore. */
+let startingUp = false;
+const startingUpListeners = new Set<() => void>();
+
+export function isServerStartingUp(): boolean {
+  return startingUp;
+}
+
+export function subscribeServerStartingUp(listener: () => void): () => void {
+  startingUpListeners.add(listener);
+  return () => startingUpListeners.delete(listener);
+}
+
+/** Set by waitForServer; exported for tests. */
+export function setServerStartingUp(value: boolean): void {
+  if (startingUp === value) return;
+  startingUp = value;
+  startingUpListeners.forEach((listener) => listener());
+}
+
+async function healthOk(base: string): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${base}/health`, { signal: controller.signal });
+    if (!response.ok) return false;
+    const body: unknown = await response.json();
+    return isRecord(body) && body["status"] === "ok";
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Before the first request (and after one that couldn't reach the server):
+ * asks GET /health. The server takes no request until bge-m3 and the index
+ * are loaded, which takes a while after a restart. If /health doesn't
+ * answer, isServerStartingUp() turns true, so the page can say the server
+ * is starting, and /health is asked every HEALTH_POLL_MS until it answers
+ * or REQUEST_TIMEOUT_MS has passed. Then the request goes ahead either way;
+ * if the server is still down, it fails as it would have.
+ */
+export async function waitForServer(base: string): Promise<void> {
+  if (serverReady) return;
+  if (await healthOk(base)) {
+    serverReady = true;
+    return;
+  }
+  setServerStartingUp(true);
+  try {
+    const deadline = Date.now() + REQUEST_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, HEALTH_POLL_MS));
+      if (await healthOk(base)) {
+        serverReady = true;
+        return;
+      }
+    }
+  } finally {
+    setServerStartingUp(false);
   }
 }
 
@@ -142,6 +280,8 @@ export function matchRequestBody(
  * person's fixes to what was understood, all of them so far ({field: value};
  * null removes a field). With VITE_USE_MOCK=true the built-in mock is
  * returned instead.
+ *
+ * The first request checks the server is up (waitForServer).
  */
 export async function fetchMatches(
   query: string,
@@ -160,6 +300,7 @@ export async function fetchMatches(
   }
 
   const body = matchRequestBody(query, language, answers, corrections);
+  await waitForServer(base);
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -182,12 +323,21 @@ export async function fetchMatches(
     }
     // fetch() rejects without a response: the server is down or unreachable,
     // the connection dropped, or the browser blocked the request (CORS).
+    // The next request checks /health again first.
+    serverReady = false;
     throw new ApiError("network", "We couldn't reach the YojanaMitra server. It may be offline, or your connection may have dropped.");
   } finally {
     clearTimeout(timer);
   }
 
+  serverReady = true;
   if (!response.ok) {
+    const limit = limitKind(response.status, text);
+    if (limit) {
+      // The page explains it in its own words, in the UI language; the
+      // server's detail says the same in the search's language.
+      throw new ApiError(limit, LIMIT_MESSAGES[limit] ?? "", response.status);
+    }
     const detail = errorDetail(text);
     throw new ApiError(
       "http",

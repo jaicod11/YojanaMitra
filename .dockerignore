@@ -1,0 +1,13 @@
+# The build context of backend/Dockerfile (built from the repo root): only
+# what the image needs. Never data/ (the archive brings it at run time),
+# never .env (keys come from deploy/backend.env at run time), never the
+# frontend (Cloudflare serves it).
+*
+!backend/requirements.txt
+!backend/app/
+!scripts/
+**/__pycache__
+**/*.pyc
+**/.DS_Store
+**/._*
+scripts/classifier/

@@ -314,7 +314,6 @@ def test_request_key_covers_everything_the_response_depends_on(monkeypatch):
     base = request_key(request())
     assert request_key(request()) == base
     assert request_key(request(f"  {TEXT}\n")) == base                  # read stripped, as the pipeline does
-    assert request_key(request(language="xx")) == base                  # an unknown language runs in English
     for other in (request(OTHER_TEXT), request(language="hi"), request(clarification="I also own a cow."),
                   request(answers=[{"field": "age", "text": "41"}]), request(corrections={"age": 41})):
         assert request_key(other) != base

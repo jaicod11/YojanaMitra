@@ -18,7 +18,14 @@ import {
   Volume2,
   WifiOff,
 } from "lucide-react";
-import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type Dispatch,
+  type FormEvent,
+  type SetStateAction,
+} from "react";
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
@@ -30,7 +37,13 @@ import { ClarifyPanel } from "@/components/clarify-panel";
 import { UnderstoodPanel } from "@/components/understood-panel";
 import { DictationNotes, MicButton } from "@/components/voice-input";
 import { useDictation } from "@/hooks/use-dictation";
-import { ApiError, REQUEST_TIMEOUT_MS, fetchMatches } from "@/lib/api";
+import {
+  ApiError,
+  REQUEST_TIMEOUT_MS,
+  fetchMatches,
+  isServerStartingUp,
+  subscribeServerStartingUp,
+} from "@/lib/api";
 import { appendTranscript, cancelDictation } from "@/lib/dictation";
 import { nextFollowUp, type Answer, type FollowUp } from "@/lib/follow-up";
 import {
@@ -143,6 +156,12 @@ function Index() {
     return variables;
   }
   const slow = useSlowFlag(mutation.isPending, mutation.submittedAt);
+  // The server hasn't answered /health yet (api.ts waitForServer).
+  const startingUp = useSyncExternalStore(
+    subscribeServerStartingUp,
+    isServerStartingUp,
+    () => false,
+  );
   const error = mutation.error ? toApiError(mutation.error) : null;
 
   function search(event: FormEvent) {
@@ -214,7 +233,7 @@ function Index() {
         {!response && !mutation.isPending && !error && (
           <InputScreen query={query} setQuery={setQuery} onSubmit={search} />
         )}
-        {!response && mutation.isPending && <LoadingScreen slow={slow} />}
+        {!response && mutation.isPending && <LoadingScreen slow={slow} startingUp={startingUp} />}
         {!response && !mutation.isPending && error && (
           <ErrorScreen error={error} onRetry={retry} onStartOver={startOver} />
         )}
@@ -231,6 +250,7 @@ function Index() {
             onSkip={() => setStopAsking(true)}
             updating={mutation.isPending}
             slow={slow}
+            startingUp={startingUp}
             error={mutation.isPending ? null : error}
             onRetry={retry}
             onStartOver={startOver}
@@ -362,7 +382,7 @@ function InputScreen({
   );
 }
 
-function LoadingScreen({ slow }: { slow: boolean }) {
+function LoadingScreen({ slow, startingUp }: { slow: boolean; startingUp: boolean }) {
   const { t } = useI18n();
   return (
     <section className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-5 text-center" aria-live="polite">
@@ -371,17 +391,25 @@ function LoadingScreen({ slow }: { slow: boolean }) {
       </div>
       <h1 className="mt-7 text-2xl font-semibold text-foreground">{t("loading.heading")}</h1>
       <p className="mt-3 text-base text-muted-foreground">{t("loading.body")}</p>
-      {slow && <p className="mt-3 text-base font-medium text-foreground">{t("loading.slow")}</p>}
+      {startingUp ? (
+        <p className="mt-3 text-base font-medium text-foreground">{t("loading.startingUp")}</p>
+      ) : (
+        slow && <p className="mt-3 text-base font-medium text-foreground">{t("loading.slow")}</p>
+      )}
     </section>
   );
 }
 
-const errorIcons = {
+const errorIcons: Record<ApiError["kind"], typeof Clock> = {
   network: WifiOff,
   timeout: Clock,
   http: TriangleAlert,
   response: TriangleAlert,
   config: TriangleAlert,
+  busy: Clock,
+  rateMinute: Clock,
+  rateDay: Clock,
+  dailyCap: Clock,
 };
 
 /** The error's title and message in the UI language, by its kind. */
@@ -457,6 +485,7 @@ type ResultsScreenProps = {
   onSkip: () => void;
   updating: boolean;
   slow: boolean;
+  startingUp: boolean;
   error: ApiError | null;
   onRetry: () => void;
   onStartOver: () => void;
@@ -477,6 +506,7 @@ function ResultsScreen({
   onSkip,
   updating,
   slow,
+  startingUp,
   error,
   onRetry,
   onStartOver,
@@ -551,8 +581,10 @@ function ResultsScreen({
           <LoaderCircle className="size-5 shrink-0 animate-spin text-primary" />
           <p className="text-base text-foreground">
             {t("results.updating")}
-            {slow && (
-              <span className="block text-sm text-muted-foreground">{t("loading.slow")}</span>
+            {(startingUp || slow) && (
+              <span className="block text-sm text-muted-foreground">
+                {t(startingUp ? "loading.startingUp" : "loading.slow")}
+              </span>
             )}
           </p>
         </div>

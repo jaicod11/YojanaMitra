@@ -22,9 +22,10 @@ Every result carries one of three statuses:
 - **Not eligible:** a specific rule in the scheme's text fails against
   something the person stated clearly.
 
-**Status:** an NLP course project. It runs end to end locally. It is not
-deployed, and its test-set evaluation is still to come
-([Project status](#project-status)).
+**Status:** an NLP course project. It runs end to end locally, and it is
+ready to deploy to a public URL ([Deployment](#deployment)), with limits
+that protect its free-tier quota ([Limits](#limits)). The live demo link
+goes at the top of this page once it is up ([Project status](#project-status)).
 
 ## The core design principle
 
@@ -379,8 +380,10 @@ response is what it was before corrections existed, plus those two keys.
 an identical one is still running (the same description, language, answers,
 corrections and flags), it waits for the first to end, then answers from the
 caches the first wrote, with no LLM call of its own. This is what "Try again"
-after the frontend's 90 s timeout used to double. A waiter gives up after 120
-s and runs on its own, and the first ending with an error releases it too.
+after the frontend's timeout used to double. A waiter gives up after
+`SINGLE_FLIGHT_WAIT_S` (120 s by default, the same as the frontend's
+`VITE_REQUEST_TIMEOUT_MS`) and runs on its own, and the first ending with an
+error releases it too.
 Requests that differ in any of those never wait for each other.
 
 It also returns the follow-up question, when one is needed, and
@@ -844,7 +847,8 @@ the per-row records rather than read from a metrics block.
     checking, with a code-written template reason and no clarifying
     question.
   - **One fatal provider error** disables that provider until restart.
-  - **Rate-limit waits** can outlast the frontend's 90 s timeout.
+  - **Rate-limit waits** can outlast the frontend's 120 s timeout
+    (`VITE_REQUEST_TIMEOUT_MS`).
 - **Constraint extraction has known gaps.**
   - **Missing records:** 17 schemes have extraction-failed stand-ins and 4
     have no record. Those are always needs checking.
@@ -916,8 +920,11 @@ Open **http://localhost:8080**.
 - **The first query is slow:** 18–25 s of one-time warm-up after start-up.
   After that, a new description takes about 15–20 s (three LLM calls) and a
   cached one about 2 s.
-- **Health check:** `curl http://localhost:8000/health` shows each LLM
-  provider's key state.
+- **Health check:** `curl http://localhost:8000/health` answers
+  `{"status": "ok"}` once the server is up. With `HEALTH_TOKEN` set in
+  `.env`, a request carrying it also gets each LLM provider's key state and
+  the flags:
+  `curl -H "X-Health-Token: <your token>" http://localhost:8000/health`.
 - **Which flags are on:** two places show it, with names and on/off only.
   Neither shows other variables' values or keys.
   - At start-up, the server logs one line with every feature flag, before
@@ -927,10 +934,10 @@ Open **http://localhost:8080**.
     INFO:     flags: UNIT_GUARD=off DOB_AGE=on FACT_PAIRING=off
     ```
 
-  - `/health` reports them as true or false:
+  - `/health`, with the health token, reports them as true or false:
 
     ```bash
-    curl -s http://localhost:8000/health | python -m json.tool
+    curl -s -H "X-Health-Token: <your token>" http://localhost:8000/health | python -m json.tool
     # "flags": {"UNIT_GUARD": false, "DOB_AGE": true, "FACT_PAIRING": false}, ...
     ```
 
@@ -940,6 +947,102 @@ Open **http://localhost:8080**.
 
 The classifier runs separately with `python scripts/classifier/run_all.py`,
 which takes about 5 minutes on an 8-core laptop.
+
+**With Docker instead:** build the data archive once
+(`python scripts/make_data_archive.py --out-dir ~/yojanamitra-archives`),
+copy it and its `.sha256` file into `deploy/archive/`, copy
+`deploy/backend.env.example` to `deploy/backend.env` and fill it in, then
+`docker compose --profile local up`. That runs the API in its container
+(as on the server) and the frontend's dev server on http://localhost:8080.
+
+## Deployment
+
+The step-by-step guide is [DEPLOY.md](DEPLOY.md). In short:
+
+- **API:** one Oracle Cloud Always Free VM (ARM64, 2 OCPU, 12 GB, Ubuntu)
+  runs `docker compose`: the backend container (bge-m3 inside the image,
+  one uvicorn worker, bound to the VM itself) behind Caddy, which gets the
+  HTTPS certificate for `<your IP with dashes>.sslip.io` by itself and is
+  the only thing listening publicly, on 80 and 443.
+- **Data:** `scripts/make_data_archive.py` packs `data/interim`,
+  `data/index` and the demo cache into one tarball with a `.sha256` file.
+  It is copied to the VM over SSH; no token goes on the server. The
+  container checks the hash and every entry, unpacks it, rebuilds
+  `chunks.jsonl` and checks it against the index manifest, and refuses to
+  start on any mismatch.
+- **Frontend:** the existing Cloudflare build, deployed as the Worker
+  `yojanamitra` with `VITE_API_BASE_URL` set to the API's URL at build time.
+- **Keys:** the deployment uses its own Gemini project and its own Groq
+  account, so the public site can't use up the quota the project is
+  developed and evaluated with.
+
+## Limits
+
+A public `/match` can be called by anyone, and every new search spends free
+LLM quota (about 2–3 calls, roughly 6–8k tokens: an estimate). The API
+therefore has these limits (`backend/app/limits.py`). Each is an
+environment variable: in `deploy/backend.env` on the server, in `.env`
+locally. A blank value means the default. On the server a change takes
+effect when the container is recreated,
+`docker compose --profile vm up -d --force-recreate backend` (a plain
+`restart` doesn't reread the file).
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MAX_CONCURRENT_MATCH` | 2 | `/match` requests worked on at once. One more gets **503**, "busy, try again in a minute". A request waiting for an identical one counts too. |
+| `RATE_LIMIT_PER_MINUTE` | 5 | Requests per client IP in any 60 seconds. Over it: **429**. |
+| `RATE_LIMIT_PER_DAY` | 30 | Requests per client IP per UTC day. Over it: **429**. |
+| `GLOBAL_DAILY_CAP` | 40 | New searches per UTC day for the whole server: a request counts at its first LLM call, so an answer that comes entirely from the cache never counts, and a refused one spends nothing. Over it: **429**. `0` serves cached answers only. |
+| `TRUSTED_PROXY_IPS` | none | The proxy whose `X-Forwarded-For` is believed (set to Caddy's address by `docker-compose.yml`). From anyone else the header is ignored, so a client can't choose its own address. |
+| `HEALTH_TOKEN` | none | `/health` shows the flags and provider state only to a request with this in `X-Health-Token`; otherwise just `{"status": "ok"}`. |
+| `SINGLE_FLIGHT_WAIT_S` | 120 | How long a repeated identical request waits for the first. |
+
+- **Refusals** are JSON, `{"detail": <message>, "reason": "busy" | "minute"
+  | "day" | "cap"}`, with a `Retry-After` header. The message is in the
+  request's language (English, Hindi or Telugu; English for Tamil and
+  Bengali). The page shows its own message for each reason in the UI
+  language.
+- **Only requests that were worked on count** toward the per-IP limits: a
+  429, a 503 or an invalid request (422) doesn't.
+- **The counters are in memory,** so a restart resets them. The daily
+  restart is timed just after midnight UTC, when they reset anyway
+  ([DEPLOY.md](DEPLOY.md), step 10).
+- **`language`** must be one of `en`, `hi`, `te`, `ta`, `bn`. Anything else
+  is a 422; it used to run in English.
+- **None of this changes a status:** under the limits, `/match` returns
+  exactly what it did before (`scripts/check_match_unchanged.py`, with the
+  flags off and with all three on).
+- **The frontend** waits `VITE_REQUEST_TIMEOUT_MS` (120000 ms by default)
+  for an answer. Before its first search it asks `/health`; while the
+  server is still starting (loading bge-m3 after a restart takes a minute
+  or two), it says so and asks again every 5 seconds, then sends the
+  search.
+
+## Privacy
+
+In plain words, for anyone using the deployed site:
+
+- **What the server keeps.** When you search, the server keeps what you
+  typed (with your answers to any follow-up questions) and the reasons
+  written for your results, in a cache on its disk. That way the same
+  search later is answered at once, without asking the language model
+  again. Nothing else about you is kept: no name, no account, no log of
+  who searched. The web server (Caddy) keeps no access log.
+- **For how long.** At most 7 days (`CACHE_MAX_AGE_DAYS`). Older entries
+  are deleted every time the server starts, and it restarts once a day.
+  On the VM the cache is on the server's disk, so a restart alone doesn't
+  delete it; the clean-up does. The only entries kept longer are the demo
+  cache: the project's own example descriptions from its test set, written
+  for the project, not by visitors.
+- **Who else sees it.** To understand your description and write the
+  reasons, the server sends your text to Google's Gemini or to Groq. Their
+  own terms say what they keep.
+- **Nothing is kept in the browser.** The page stores no cookie and nothing
+  in local storage. Closing the tab forgets your search.
+- **Voice.** If you use the microphone, your browser turns your speech into
+  text, not YojanaMitra: Chrome and Edge send the sound to Google's or
+  Microsoft's speech service, Safari to Apple's. The text only goes into
+  the box for you to check and send yourself.
 
 ## Tests
 
@@ -1150,7 +1253,34 @@ cd frontend && npm run typecheck     # tsc --noEmit
     each test starts with all of them off, whatever the shell has set;
   - the start-up line, for each combination: exactly one line, names and
     on/off only, logged before the warm-up, with no other variable's value;
-  - `/health`'s `flags`: true or false only, read on every request.
+  - `/health`'s `flags`: true or false only, read on every request, and
+    shown only with the health token.
+- **Limits** (`tests/backend/test_limits.py`): the settings from the
+  environment (blank and bad values fall back to the default; the start-up
+  line never shows the token); the per-minute window sliding and the
+  per-day count resetting at UTC midnight; 503 beyond
+  `MAX_CONCURRENT_MATCH`, with the busy request's per-IP count given back;
+  `X-Forwarded-For` believed only from the trusted proxy, and only its last
+  entry; the global cap counting a request once, at its first LLM call,
+  never counting a cached answer, refusing before the call is made, and
+  resetting the next UTC day; `0` serving cached answers only; the health
+  token; the language 422; every message in en, hi and te and listed for
+  review; and, under the limits, a response identical to `match_schemes`'s
+  own.
+- **Deployment scripts** (`tests/backend/test_deploy_scripts.py`), on
+  temporary folders: the archive holds `interim/`, `index/` and the demo
+  cache only (no macOS files, no personal text), is byte-identical when
+  rebuilt, and is never written inside the repo; unpacking refuses an
+  absolute path, `..`, a link, or anything outside `interim/`, `index/`
+  and the demo cache, and writes nothing then; a `.sha256` mismatch is
+  refused; the demo filter keeps only exact gold texts, follow-up
+  questions and gold explanations; `purge_cache.py` removes old entries,
+  keeps the demo cache and the questions, rewrites atomically and refuses a
+  cache without `demo_keys.json` (the development cache);
+  `restore_data_backup.py --archive`; and the container's start: unpacking
+  once, a new archive replacing the data but keeping the cache, the
+  `chunks.jsonl` rebuild and its manifest check, one clear "refusing to
+  start" line on any mismatch, and one uvicorn worker.
 
 **Checks against the real data.** The tests can't read `data/`, so four
 read-only scripts check changes against it. None makes an LLM call:
@@ -1235,17 +1365,27 @@ Complete:
   2026-10-29. See [Test-set evaluation](#test-set-evaluation).
 
 In progress:
-- **Deployment:** the app is not deployed.
+- **Deployment:** ready, not deployed yet. The API's image, the VM's
+  `docker compose` with Caddy, the data archive and the limits are built
+  and tested; [DEPLOY.md](DEPLOY.md) has the steps. The live demo link goes
+  at the top of this page once it is up.
 
 ## Repository layout
 
 ```
 backend/app/        understand.py, retrieval.py, matcher.py, generate.py,
-                    postprocess.py, main.py (the FastAPI app)
+                    postprocess.py, main.py (the FastAPI app), limits.py
+backend/Dockerfile  the API's image (bge-m3 inside, one uvicorn worker)
+deploy/             Caddyfile and backend.env.example for the VM; DEPLOY.md
+                    at the repo root is the guide
+docker-compose.yml  the backend with Caddy (profile vm) or with the
+                    frontend's dev server (profile local)
 frontend/           React + TypeScript UI
 frontend/public/    app icons: edit favicon.svg, then run python frontend/scripts/make_icons.py
 scripts/            PDF parsing, category labelling, constraint extraction,
-                    chunking and index build, evaluation, data restore
+                    chunking and index build, evaluation, data restore, the
+                    data archive, the demo cache, the cache purge and the
+                    container's entrypoint
 scripts/classifier/ the scheme category classifier
 tests/              pytest suite (tests/backend/), its guards (conftest.py) and
                     synthetic fixtures (tests/fixtures/)

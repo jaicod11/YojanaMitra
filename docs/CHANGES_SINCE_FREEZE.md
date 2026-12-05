@@ -44,6 +44,11 @@ again, and adds `backend/app/corrections.py`.
 
 #19 changes `backend/app/main.py` again (display only).
 
+#29 changes `backend/app/main.py` again and adds `backend/app/limits.py`.
+#30 changes `scripts/restore_data_backup.py` and adds `scripts/data_archive.py`,
+`scripts/make_data_archive.py`, `scripts/demo_cache.py`, `scripts/purge_cache.py`,
+`scripts/container_entrypoint.py` and `backend/Dockerfile`.
+
 No frozen file changed.
 
 This log was compiled from the code and the work sessions, not from git.
@@ -2239,6 +2244,254 @@ against which code, and where the scored run's understand outputs came from.
 - **Statuses:** **display only; cannot change a status.** Both functions
   run on the finished strings, after `finalize()` and `status_check()`,
   and nothing reads `reason` or `matched_clause`.
+
+## 29. Limits for a public URL (`backend/app/limits.py`, `main.py`)
+
+- **What** (2026-12-04; uncommitted at the time of writing):
+  - **`backend/app/limits.py`** (new) holds the limits. `main.match_endpoint()`,
+    now the `POST /match` route, runs `match_schemes()` inside them:
+    - **per client IP:** `RATE_LIMIT_PER_MINUTE` (5) in any 60 seconds and
+      `RATE_LIMIT_PER_DAY` (30) per UTC day; over either, a 429;
+    - **at once:** `MAX_CONCURRENT_MATCH` (2) requests worked on; one more
+      gets a 503 "busy" at once, and its per-IP count is given back;
+    - **for the whole server:** `GLOBAL_DAILY_CAP` (40) new searches per UTC
+      day. `main.install_call_gate()` wraps `understand._generate` at import
+      (at run time; the file is not edited). Every LLM call of `understand()`,
+      `phrase_question()` and `explain()` goes through it. A request's first
+      call takes one of the day's slots; when none is left it raises
+      `limits.CapReached` instead of calling. That is not an
+      `UnderstandError`, so no fallback catches it, and the request ends in a
+      429. A request answered entirely from the caches never reaches the
+      gate, so it never counts. `0` serves cached answers only. Outside a
+      request (the scripts) the gate only passes calls through;
+    - **the client IP:** the peer's address. `X-Forwarded-For` is read, its
+      last entry only, when the peer is in `TRUSTED_PROXY_IPS`; the server
+      runs uvicorn with `--no-proxy-headers` (#30);
+    - **refusals:** `{"detail": <message>, "reason": "busy" | "minute" |
+      "day" | "cap"}` with `Retry-After`. The message is in en, hi or te by
+      the request's `language` (English for ta and bn), and listed in
+      docs/TRANSLATIONS_REVIEW.md. The log line says `/match refused:
+      <reason>`, never an address or a text;
+    - **the counters** are in memory, in one process; a restart resets them.
+      Past 10,000 tracked addresses, those idle for a minute are forgotten,
+      except for today's day counts.
+  - **`/health`** answers `{"status": "ok"}`. The flags and providers (#24)
+    go only to a request whose `X-Health-Token` header equals
+    `HEALTH_TOKEN`, compared in constant time; with no token set, to no one.
+  - **`language`** outside en/hi/te/ta/bn is a 422 (a `MatchRequest`
+    validator). It used to run as `en`. A missing `language` is still `en`.
+  - **Settings:** every limit, `HEALTH_TOKEN`, `TRUSTED_PROXY_IPS` and
+    `SINGLE_FLIGHT_WAIT_S` (a constant, 120, until now) come from the
+    environment or `.env`. Blank or unset means the default. A value that
+    isn't a whole number, or is below its minimum, is replaced by the default
+    with a warning naming the variable, never its value. Start-up logs one `limits:` line: the
+    numbers, the number of trusted proxies, and whether a token is set,
+    never its value.
+  - **`ALLOWED_ORIGINS`:** blank now means the default
+    (`http://localhost:8080`), as for every other setting
+    (`main.allowed_origins()`). It meant no origin at all, which broke
+    `docker compose --profile local` with the sample env file.
+  - **CORS** allows GET too, so the page can ask `/health` first.
+  - **Frontend** (not under this log's rule, listed for completeness):
+    `VITE_REQUEST_TIMEOUT_MS` (120,000 by default; it was a fixed 90 s);
+    the start-up wait on `/health`, with "starting up" on the loading screen
+    and the updating banner; the four refusals as their own messages, in
+    en, hi and te.
+- **Why:** PROJECT_STATUS H3 and M1, §3.4 C2–C4, C6 and C8. On free-tier
+  keys, a public `/match` could be used up by a handful of people. `/health`
+  showed key names and flags to anyone. An unknown language ran silently in
+  English. The page gave up at 90 s, while the server's single-flight wait
+  is 120 s.
+- **Evidence:**
+  - **`/match` unchanged** (`scripts/check_match_unchanged.py`, against
+    baselines saved at `a14d5d0`, before this change). The script calls
+    `match_schemes()`, so it runs the gate installed at import (passing
+    through, as outside a request) and every other change in `main.py`;
+    the route's limits are covered by the tests below.
+
+    | Flags | Compared | Identical | Differences | Refused (would need an LLM call) | Invariant breaks |
+    |---|---|---|---|---|---|
+    | all off | 115 | 115 | 0 | 19 | 0 of 1,150 |
+    | `UNIT_GUARD`, `DOB_AGE`, `FACT_PAIRING` on | 115 | 115 | 0 | 19 | 0 of 1,150 |
+
+    Both runs were made again at the end, on the final code (with
+    `allowed_origins()` and every later change), with the same result in
+    each, and `data/cache` unchanged. The baselines were saved with no
+    uncommitted change under `backend/` or `scripts/`.
+  - **Tests** (`tests/backend/test_limits.py`, 57):
+    - the settings (defaults, blanks, a bad or too small value replaced by
+      the default with a warning, a trusted-proxy entry that isn't an
+      address) and the `limits:` line, which never shows the token;
+    - the per-minute window and the UTC day, each with its reset and
+      `Retry-After`, with a fake clock; idle addresses forgotten;
+    - the daily cap, its reset at UTC midnight, and `0`;
+    - the client IP: the header ignored from anyone but the proxy, only its
+      last entry used, one that isn't an address ignored, IPv6;
+    - the gate: one slot per request however many calls it makes, none for
+      a cached answer, never refusing outside a request, installed once;
+    - over HTTP: 5 a minute then a 429 with the reason and the message in
+      en, hi and te; the day limit; busy with two threads held inside the
+      pipeline, and the busy request's count given back; a slot freed when
+      the pipeline fails; a 422 not counted; the global cap through the
+      real pipeline with a fake provider, across a UTC day; the response
+      under the limits identical to the one without them;
+    - `/health` with no token, a wrong one and the right one; the browser's
+      GET allowed by CORS; `ALLOWED_ORIGINS` blank, spaced, with a slash,
+      with a wildcard;
+    - every message listed in docs/TRANSLATIONS_REVIEW.md.
+
+    Changed: `test_main.py` (an unknown language is a 422, in four
+    spellings; every listed language accepted), `test_flags.py` (`/health`
+    with the token), `test_single_flight.py` (no unknown language),
+    `tests/conftest.py` (generous limits for every other test).
+  - **Frontend tests:** `src/lib/api-server.test.ts` (14: the timeout
+    setting, each refusal kind, a 503 without a reason, the start-up wait
+    with fake timers, giving up after the timeout, asking again after a
+    network failure, mock mode); `i18n-screens.test.tsx` (the four
+    refusals and "starting up" in hi and te); `api-corrections.test.ts`
+    (`/health` asked first).
+  - **Full suites:** `python -m pytest` 966 passed, 6 xfailed; `npm test`
+    305 passed; `npm run typecheck` clean.
+- **API contract:** **changes.** An unknown `language` is a 422; `/health`
+  without the token is `{"status": "ok"}` only; `/match` can answer 429 or
+  503. A client sending en, hi, te, ta or bn within the limits sees no
+  difference.
+- **Statuses:** **cannot change a status.** A request the limits let
+  through runs the same code on the same input; the gate only counts. A
+  refused request gets no results at all, never different ones.
+
+## 30. The deployment: image, data archive, demo cache, clean-up (`scripts/`, `backend/Dockerfile`)
+
+- **What** (2026-12-04; uncommitted at the time of writing). Nothing here
+  runs in the API's request path.
+  - **`scripts/make_data_archive.py`** (new) writes
+    `yojanamitra-data-<YYYYMMDD>-<sha12>.tar.gz` and its `.sha256`, by
+    default to `~/yojanamitra-archives/` (it refuses a folder inside the
+    repo). It holds `data/interim`, `data/index` and the demo cache, with no
+    `.DS_Store` or `._*` file. The tarball is byte for byte the same for the
+    same data (sorted entries, fixed times, owners and modes, gzip time 0).
+    Before keeping it, it checks every entry and that the cache in it is
+    only the demo cache. It uploads nothing, and prints the `scp` and
+    `sha256sum -c` commands and a gold id for the smoke test.
+  - **`scripts/demo_cache.py`** (new) decides the demo cache. From
+    `understand.jsonl`: the understand-v4.1 entries whose (text, language)
+    is exactly a gold row's (description stripped, as `/match` reads it),
+    and the follow-up questions' wording (phrase-understand-v4.1, text
+    `field:<name>`). From `generate.jsonl`: the entries whose key the gold
+    queries compute. Those keys are found by running every gold query
+    through `match_schemes()`, with `UNIT_GUARD`, `DOB_AGE` and
+    `FACT_PAIRING` all off and then all on, recording each
+    `generate.cache_key`. The `.env` is not loaded, every LLM call raises
+    instead, and the app reads copies of the caches in a temporary folder,
+    which are checked unchanged afterwards. It runs gold queries of every
+    split; nothing is scored.
+  - **`scripts/data_archive.py`** (new): the archive's layout, hashes, and
+    a checked extraction. It refuses absolute paths, `..`, links, and
+    anything outside `interim/`, `index/` and the three cache files, and
+    extracts with `filter="data"`.
+  - **`scripts/restore_data_backup.py`** gains `--archive FILE`: it checks
+    the `.sha256` file and every entry, unpacks, moves an existing folder
+    aside (never deletes it), and rebuilds and checks `chunks.jsonl` as
+    before. It doesn't need `huggingface_hub`.
+  - **`scripts/purge_cache.py`** (new) deletes cache entries whose
+    `meta.created` is older than N days (7 by default), or missing, or
+    unreadable. It keeps the demo cache's keys and the follow-up questions'
+    wording, rewrites each file atomically, and prints counts only. It
+    refuses a cache folder without `demo_keys.json` unless given
+    `--no-demo-keys`, so it can't be pointed at `data/cache` by mistake.
+  - **`scripts/container_entrypoint.py`** (new), the container's start:
+    1. check and unpack the archive, unless the one already unpacked has
+       the same SHA-256; add the demo cache to the cache volume;
+    2. rebuild `chunks.jsonl` if it is missing or stale, and check it
+       against `data/index/manifest.json`;
+    3. purge the cache (`CACHE_MAX_AGE_DAYS`);
+    4. `exec` uvicorn with one worker, `--no-proxy-headers` and
+       `--no-server-header`.
+
+    Any mismatch prints one line, `entrypoint: refusing to start: …`, and
+    exits 1.
+  - **`backend/Dockerfile`** (new): python:3.13-slim, torch 2.14.0 from the
+    CPU index (checked to be the `+cpu` build), the pinned requirements,
+    and bge-m3 at revision `5617a9f6…` with only the 10 files it loads,
+    made readable to the app's user in the download's own layer, and
+    checked to load offline as that user. It runs as uid 1000, has a
+    HEALTHCHECK, and `/app/data/cache` is a volume. `.dockerignore` lets in
+    only `backend/requirements.txt`, `backend/app/` and `scripts/` (not
+    `scripts/classifier/`).
+  - **Outside `backend/` and `scripts/`:** `docker-compose.yml` (the
+    backend on 127.0.0.1:8000, plus Caddy on 80 and 443 for the VM, or the
+    Vite dev server locally), `deploy/Caddyfile`,
+    `deploy/backend.env.example`, `DEPLOY.md`, and README sections
+    "Deployment", "Limits" and "Privacy".
+- **Why:** PROJECT_STATUS H1 (a single archive), H3 (deploy), M1 and §3.4
+  C5 (what the server keeps, and for how long) and C11 (the cold start).
+  The owner chose an Oracle Cloud Always Free VM. The archive is copied
+  over SSH with no token on the server. The demo cache is made of gold-set
+  texts only, never what anyone typed into the app. Older entries are
+  purged at start and by a daily restart.
+- **Evidence:**
+  - **The demo cache's recomputation** (no LLM call, no write to
+    `data/cache`; its SHA-256 was the same before and after): 104 gold
+    rows, 102 with a cached understanding. With the flags off, 83 were
+    answered from the cache and 19 refused (they would need an LLM call),
+    and the same with all three on. 98 explanation keys were found in the
+    cache.
+  - **A trial archive** of this checkout (83 MB, in a scratch folder, not
+    kept): 102 gold understandings, 13 follow-up questions, 98
+    explanations, built in about 50 s. `container_entrypoint.start()` on
+    it into an empty scratch `data/` folder: unpacked (213 demo cache
+    entries), `chunks.jsonl` rebuilt and matching the manifest, the purge
+    kept all 115 + 98 entries. A second start skipped the unpacking.
+    Built again by `make_data_archive.py` as the owner will run it (3 min
+    36 s, recomputing the demo cache): the same SHA-256, `cc2e6c8263a8…`,
+    and `gold_001` named for the smoke test (83 gold rows answered with no
+    LLM call, flags off and on). `data/cache` was unchanged.
+  - **The image,** built for linux/arm64 on this Mac (Docker Desktop; about
+    19 minutes the first time, mostly the bge-m3 download): 5.7 GB
+    (`docker image inspect`: 5,701,200,617 bytes). Its largest layers are
+    bge-m3 2.29 GB, CPU torch 808 MB and the pinned requirements 645 MB.
+    Every pinned wheel installed on aarch64. The build checked that torch is
+    `2.14.0+cpu` and that bge-m3 loads offline as the app's user. The first
+    build logged huggingface_hub's `trees/` file as unreadable to that user
+    (a warning, not a failure). The download step now makes every file
+    readable, the load check asserts it, and the rebuild passed with no
+    warning.
+  - **The container, started from that archive** with all three flags on,
+    a health token and no LLM key. Only `/health` was called, plus one
+    `/match` with `language: "fr"`, refused with 422 before anything ran.
+    It unpacked and checked as above, logged `flags: UNIT_GUARD=on
+    DOB_AGE=on FACT_PAIRING=on` and the `limits:` line, and was ready in
+    about 40 s, using 2.45 GiB. `/health` gave `{"status":"ok"}` without
+    the token and the flags with it; Docker's healthcheck said healthy; it
+    ran as uid 1000. A restart skipped the unpacking (ready in 15 s). With
+    a damaged `.sha256` file it printed `entrypoint: refusing to start: …
+    does not match its .sha256 file …` and exited 1. The test container and
+    its volume were removed.
+  - **Tests** (`tests/backend/test_deploy_scripts.py`, 37; no network, no
+    LLM, nothing under `data/`):
+    - the purge: old, missing and unreadable dates removed, the demo keys
+      and the question wording kept, the dry run, the refusal without
+      `demo_keys.json`;
+    - the demo filter: gold texts exactly (a reply added is left out), the
+      phrase entries, only the keys given;
+    - the archive: its contents, no macOS files, byte-identical twice, the
+      refusal of an output folder in the repo, the check that refuses a
+      non-gold entry;
+    - the extraction: an absolute path, `..`, a link and an unknown file
+      each refused; a wrong `.sha256` refused;
+    - `restore_data_backup.py --archive`: restores, moves the old folder
+      aside, rebuilds `chunks.jsonl`, and refuses a bad hash;
+    - the entrypoint: starts from an archive, skips the unpacking when
+      unchanged, rebuilds stale chunks, and refuses a wrong hash, a chunks
+      mismatch, zero or two archives, and a bad `PORT` or
+      `CACHE_MAX_AGE_DAYS`.
+  - **Full suite:** 966 passed, 6 xfailed.
+- **Statuses:** **cannot change a status.** These scripts run outside the
+  API's request path. The server's data is the same `interim/` and
+  `index/`, checked by hash and against the manifest, and its cache holds
+  only entries the gold queries themselves produced, which `/match`
+  returns unchanged (#29's comparison). The purge only removes cache
+  entries; a removed one is computed again, at the cost of quota.
 
 ## Known gaps
 

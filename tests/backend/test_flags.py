@@ -2,7 +2,9 @@
 
 Observability only: neither changes what /match returns. The lifespan runs
 with the retriever and the chunk texts stubbed, so no model or index loads;
-/health runs with provider_status stubbed, so no provider pool is built.
+/health runs with provider_status stubbed, so no provider pool is built. The
+flags and providers are shown only with the health token (test_limits.py
+tests the token itself).
 """
 import asyncio
 import logging
@@ -12,7 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import dob, fact_pairing, generate, main, unit_guard
+from app import dob, fact_pairing, generate, limits, main, unit_guard
 
 ROOT = Path(__file__).resolve().parents[2]
 # Stand-ins for what must never appear: another variable's value, a key.
@@ -125,10 +127,15 @@ def test_the_line_comes_before_the_warm_up(monkeypatch, capsys, server_logging):
 # GET /health
 # ---------------------------------------------------------------------------
 
+HEALTH_TOKEN = "health-token-for-tests"
+
+
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr(main, "provider_status", lambda: [])
-    return TestClient(main.app)                 # no `with`: the lifespan doesn't run
+    monkeypatch.setattr(main, "LIMITS", limits.Guard(limits.Settings(health_token=HEALTH_TOKEN)))
+    # no `with`: the lifespan doesn't run
+    return TestClient(main.app, headers={"X-Health-Token": HEALTH_TOKEN})
 
 
 @pytest.mark.parametrize("guard, dob_age, pairing, flags", [

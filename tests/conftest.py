@@ -23,6 +23,9 @@ than trusting it:
   test sets.
 - `fake_llm` (on request) replaces understand._generate, which generate.py
   also calls, with a queue of canned model answers.
+- `generous_limits` (autouse) gives main.LIMITS limits no test reaches, so
+  tests that post to /match many times are never refused; the tests of the
+  limits (test_limits.py) build their own.
 
 None of this changes a file under backend/app/: every stub is a monkeypatch
 that pytest undoes after each test.
@@ -89,7 +92,10 @@ class _RefuseModelImports(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, _RefuseModelImports())
 
-from app import generate, main, matcher, retrieval, understand  # noqa: E402
+from app import generate, limits, main, matcher, retrieval, understand  # noqa: E402
+# understand._generate as importing main left it (wrapped by limits.call_gate),
+# before `guard` replaces it in every test.
+GENERATE_AS_IMPORTED = understand._generate
 import extract_constraints  # noqa: E402
 import label_categories as lc  # noqa: E402  the same module object understand.py imported
 
@@ -176,6 +182,19 @@ def guard(monkeypatch):
         found = list(_VIOLATIONS)
         _VIOLATIONS.clear()
         pytest.fail("forbidden calls in this test:\n  " + "\n  ".join(found), pytrace=False)
+
+
+@pytest.fixture
+def generate_as_imported():
+    return GENERATE_AS_IMPORTED
+
+
+@pytest.fixture(autouse=True)
+def generous_limits(monkeypatch):
+    big = 1_000_000
+    guard = limits.Guard(limits.Settings(max_concurrent=64, per_minute=big, per_day=big, global_daily=big))
+    monkeypatch.setattr(main, "LIMITS", guard)
+    return guard
 
 
 # -- fixture data ----------------------------------------------------------------

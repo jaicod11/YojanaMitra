@@ -4,7 +4,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, fetchMatches, toMatchResponse, type ApiErrorKind } from "@/lib/api";
+import {
+  ApiError,
+  fetchMatches,
+  setServerStartingUp,
+  toMatchResponse,
+  type ApiErrorKind,
+} from "@/lib/api";
 import { cancelDictation } from "@/lib/dictation";
 import {
   LANGUAGE_NAMES,
@@ -457,12 +463,30 @@ describe.each(["hi", "te"] as const)("every screen in %s has no English UI text"
     expectNoEnglish(locale);
   });
 
+  it("the loading screen while the server is starting up", async () => {
+    renderPage();
+    fetchMock.mockReturnValueOnce(new Promise(() => {}));
+    act(() => setServerStartingUp(true));
+    try {
+      search(locale);
+      await screen.findByText(tr(locale, "loading.startingUp"));
+      expectNoEnglish(locale);
+    } finally {
+      act(() => setServerStartingUp(false));
+    }
+    expect(screen.queryByText(tr(locale, "loading.startingUp"))).toBeNull();
+  });
+
   it.each<[ApiErrorKind, number | null, string | null]>([
     ["network", null, null],
     ["timeout", null, null],
     ["http", 503, "Service Unavailable"],
     ["response", 200, null],
     ["config", null, null],
+    ["busy", 503, null],
+    ["rateMinute", 429, null],
+    ["rateDay", 429, null],
+    ["dailyCap", 429, null],
   ])("the %s error screen", async (kind, status, detail) => {
     renderPage();
     fetchMock.mockRejectedValueOnce(

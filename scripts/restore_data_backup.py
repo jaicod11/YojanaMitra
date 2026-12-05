@@ -4,9 +4,14 @@ data/cache into a YojanaMitra checkout.
     python scripts/restore_data_backup.py            # restore into data/
     python scripts/restore_data_backup.py --check    # compare the backup with data/; downloads nothing
     python scripts/restore_data_backup.py --force    # restore even where data/<folder> already has files
+    python scripts/restore_data_backup.py --archive yojanamitra-data-....tar.gz   # from one data archive
 
 Needs huggingface_hub and a Hugging Face login with read access to the
 private repo (`hf auth login`, or the HF_TOKEN environment variable).
+--archive needs neither: it restores from a tarball make_data_archive.py
+built, after checking it against the .sha256 file next to it, and refuses
+on a mismatch or on any entry outside interim/, index/ and the demo cache
+(scripts/data_archive.py). Its cache/ is the demo cache only.
 
 The backup's interim/, index/ and cache/ folders are downloaded to a temporary
 directory and copied to data/interim, data/index and data/cache. A folder that
@@ -32,6 +37,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import data_archive  # noqa: E402
 
 REPO_ID = "devil2411/yojanamitra-data-backup"
 REPO_TYPE = "dataset"
@@ -86,19 +92,51 @@ def rebuild_chunks(data_dir):
     print("chunks.jsonl matches the index manifest")
 
 
-def main():
+def install(source, data_dir, occupied, stamp):
+    """Copies source/<folder> to data_dir/<folder> for every folder in FOLDERS;
+    an occupied one is renamed first, never deleted."""
+    for folder in FOLDERS:
+        src, dst = Path(source) / folder, data_dir / folder
+        if not src.is_dir():
+            sys.exit(f"error: the backup has no {folder}/ folder")
+        if folder in occupied:
+            kept = dst.with_name(f"{folder}.before-restore-{stamp}")
+            dst.rename(kept)
+            print(f"kept the existing {dst} as {kept}")
+        shutil.copytree(src, dst)
+        print(f"restored {dst} ({sum(1 for p in dst.rglob('*') if p.is_file())} files)")
+
+
+def restore_archive(archive, data_dir, occupied, stamp):
+    """Checks archive against its .sha256 file, then installs what it holds."""
+    try:
+        digest = data_archive.verify(archive)
+        print(f"{archive.name}: sha256 {digest[:12]}… matches its .sha256 file")
+        with tempfile.TemporaryDirectory() as tmp:
+            data_archive.extract(archive, tmp)
+            Path(tmp, "cache").mkdir(exist_ok=True)
+            install(tmp, data_dir, occupied, stamp)
+    except data_archive.ArchiveError as e:
+        sys.exit(f"error: {e}")
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--archive", type=Path, help="restore from this data archive (make_data_archive.py), not the Hub")
     ap.add_argument("--check", action="store_true", help="compare the backup with the data folder; download nothing")
     ap.add_argument("--force", action="store_true", help="restore even where data/<folder> already has files")
     ap.add_argument("--data-dir", type=Path, default=ROOT / "data", help="where to restore (default: data/ of this checkout)")
     ap.add_argument("--revision", default=None, help="a commit of the backup repo (default: the latest)")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     data_dir = args.data_dir.resolve()
+    if args.archive and (args.check or args.revision):
+        sys.exit("error: --check and --revision are for the Hub backup, not --archive")
 
-    from huggingface_hub import HfApi, snapshot_download
-    api = HfApi()
-    if args.check:
-        sys.exit(check(api, data_dir, args.revision))
+    if not args.archive:
+        from huggingface_hub import HfApi, snapshot_download
+        api = HfApi()
+        if args.check:
+            sys.exit(check(api, data_dir, args.revision))
 
     occupied = [f for f in FOLDERS if (data_dir / f).is_dir() and any((data_dir / f).iterdir())]
     if occupied and not args.force:
@@ -106,20 +144,15 @@ def main():
                  f"use --check to compare, or --force to restore (existing folders are renamed, not deleted)")
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    with tempfile.TemporaryDirectory() as tmp:
-        print(f"downloading {REPO_ID} ...")
-        snapshot_download(REPO_ID, repo_type=REPO_TYPE, revision=args.revision, local_dir=tmp,
-                          allow_patterns=[f"{f}/**" for f in FOLDERS])
-        for folder in FOLDERS:
-            src, dst = Path(tmp) / folder, data_dir / folder
-            if not src.is_dir():
-                sys.exit(f"error: the backup has no {folder}/ folder")
-            if folder in occupied:
-                kept = dst.with_name(f"{folder}.before-restore-{stamp}")
-                dst.rename(kept)
-                print(f"kept the existing {dst} as {kept}")
-            shutil.copytree(src, dst)
-            print(f"restored {dst} ({sum(1 for p in dst.rglob('*') if p.is_file())} files)")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    if args.archive:
+        restore_archive(args.archive.resolve(), data_dir, occupied, stamp)
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            print(f"downloading {REPO_ID} ...")
+            snapshot_download(REPO_ID, repo_type=REPO_TYPE, revision=args.revision, local_dir=tmp,
+                              allow_patterns=[f"{f}/**" for f in FOLDERS])
+            install(tmp, data_dir, occupied, stamp)
     rebuild_chunks(data_dir)
 
 
